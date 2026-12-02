@@ -1,27 +1,68 @@
 # Findo
 
-Findo 是一款本地桌面应用，用来记录时间花在了哪些任务上。按设定间隔弹出确认窗后，可以选已有任务或新建任务，拖动分隔条分配刚过去的时间，也可以记录休息和备注。
+<img src="src/ui/assets/findo-icon.svg" width="64" height="64" alt="Findo 三段式狗牌图标">
 
-- 今日概览显示当前区间、已确认时段、时间去向和待办。
-- 任务看板可标记完成，时间流水可编辑和补录。
-- 统计支持按日、周、月和任务查看，并导出 CSV 或 Excel。
+Findo 是一款 Windows 桌面应用，把待办、时间记录和复盘放在一起。到提醒时间时，回想一下刚才做了什么，选出相关任务，再拖动分隔条分配时间。任务、备注和时间流水保存在本机的 SQLite 数据库中。
 
-首发平台是 Windows x64。应用使用 Tauri 2、React、TypeScript 和 SQLite，数据保存在本机。
+## 名字和图标
 
-## Windows 开发
+Findo 把 **Find** 和 **Do** 叠在一个 `d` 上，呼应「看看时间花在哪儿了」。发音让人想到常见的小狗名 Fido，所以图标做成一枚狗牌。牌身的三块色片对应确认窗里用分隔条切开的时间。
 
-准备 Node.js 22.18 或更新版本、Rust MSVC 工具链、Visual Studio C++ 构建工具和 Microsoft Edge WebView2 Runtime。在仓库根目录运行：
+## 主要功能
+
+- **工作确认**按设定间隔弹出。晚一点回来确认时，可以一次分配实际过去的整段时间。支持多选已有任务、临时新建任务、记录休息和备注，也可以顺手勾选任务完成。
+- 在**今日概览**查看当前区间、各时段用了多久、全天时间去向，以及待开始和进行中的任务。柱宽随窗口自动调整。
+- 在**任务看板**给任务加标签、查看累计耗时并标记完成。**时间流水**支持补录和编辑历史时段，也可查看某个任务的完整记录。
+- 在**时间统计**按日、周、月查看用时，图表可按任务类别或具体任务拆分。覆盖本地凌晨 `04:00` 的时段只扣除其中的休息。CSV 和 Excel 导出保留完整记录。
+- **桌面设置**支持确认窗置顶、托盘驻留和开机自启。提醒默认静音，计时可以暂停，确认可以稍后处理。
+
+## 界面截图
+
+以下截图使用演示数据。
+
+### 今日概览
+
+![今日概览显示当前计时、时段柱图、时间去向和待办任务](doc/screenshots/1202_today.png)
+
+### 工作确认
+
+![工作确认窗中选了两个任务和休息，可拖动分隔条改变时长](doc/screenshots/1202_confirmation.png)
+
+### 时间统计
+
+![时间统计日视图显示按具体任务拆分的时段柱图与白底汇总卡](doc/screenshots/1202_statistics.png)
+
+## 安装与运行
+
+Findo 0.1.6 面向 **Windows x64**，运行需要 Microsoft Edge WebView2 Runtime。
+
+### 免安装版
+
+手上已有 `Findo.exe` 时，双击即可运行。使用开机自启时，先把程序放到固定目录，再保存自启设置。
+
+### 从源码安装
+
+在 Windows 上安装 Node.js 22.18 或更新版本、Rust MSVC 工具链和 Visual Studio C++ 构建工具。下载并解压源码后，在项目根目录运行下面的命令。[v0.1.6 源码标签](https://github.com/LetterTree/Findo/tree/v0.1.6)
+
+```powershell
+npm ci
+npm run tauri build
+```
+
+生成的 NSIS 安装包位于 `src-tauri/target/release/bundle/nsis/`，双击安装包即可安装。
+
+升级时，先从托盘退出旧版，再打开新版。任务和时间记录可以接着用，备份入口在应用设置中。
+
+## 开发与测试
+
+应用使用 Tauri 2、React、TypeScript 和 SQLite。安装好构建工具后，在项目根目录启动桌面开发版。
 
 ```powershell
 npm ci
 npm run tauri dev
 ```
 
-`npm run tauri build` 生成 Windows 安装包。`npm run dev` 可用演示数据在浏览器中预览，访问 `/?window=confirmation` 可单独预览确认窗。
-
-## 测试与文档
-
+- `npm run dev` 可用演示数据在浏览器中预览，访问 `/?window=confirmation` 可单独预览确认窗。
 - `npm test` 运行前端分配与数据库迁移测试。
 - 在 `src-tauri` 中运行 `cargo test --locked --no-default-features`，验证计时、存储、流水和统计。
 - [0.1.6 发布说明](doc/1202_Findo_0.1.6_发布说明.md)
-- [产品需求](doc/1128_FineDO_PRD.md) · [总体设计](doc/1128_FineDO_Overall_Architecture.md)
