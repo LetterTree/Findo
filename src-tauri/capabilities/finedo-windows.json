@@ -1,0 +1,6 @@
+{
+  "identifier": "finedo-windows",
+  "description": "Findo 本地窗口使用事件通道同步已提交的状态",
+  "windows": ["main", "confirmation"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

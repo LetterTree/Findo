@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- 应用图标，保留狗牌挂孔和三段时间片。 -->
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#5438B7"/>
+  <path fill="#FFFAF0" fill-rule="evenodd" d="M20 12a8 8 0 0 0-8 8v6a11 11 0 0 0-4 8.5v4.5a11 11 0 0 0 11 11h7l3-26h-1v-4a8 8 0 0 0-8-8Zm0 4a4 4 0 1 1 0 8 4 4 0 1 1 0-8Z"/>
+  <path fill="#D6C9FF" d="M34 24h9l-3 26h-9Z"/>
+  <path fill="#FFC970" d="M48 24a10 10 0 0 1 10 10v6a10 10 0 0 1-10 10h-3Z"/>
+</svg>

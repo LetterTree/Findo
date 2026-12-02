@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="118" height="38" viewBox="0 13 118 38">
+  <!-- 横版字标的文字部分，便于窄侧栏只展示图标。 -->
+  <g transform="translate(0 15)" fill="none" stroke="#292047" stroke-width="5.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 33V3h19M3 16.6h15M31 13.5V33M42.5 33V13.5m0 8.4c0-5.4 3.7-8.9 8.6-8.9s8 3.2 8 8.5V33M85 3v30"/>
+    <ellipse cx="75.3" cy="23.2" rx="9.7" ry="10.1"/>
+    <ellipse cx="103.7" cy="23.2" rx="10" ry="10.1"/>
+  </g>
+  <circle cx="31" cy="19" r="2.9" fill="#5438B7"/>
+</svg>
