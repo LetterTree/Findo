@@ -23,5 +23,5 @@ npm run tauri dev
 
 - `npm test` 运行前端分配与数据库迁移测试。
 - 在 `src-tauri` 中运行 `cargo test --locked --no-default-features`，验证计时、存储、流水和统计。
-- [0.1.5 发布说明](doc/1202_Findo_0.1.5_发布说明.md)
+- [0.1.6 发布说明](doc/1202_Findo_0.1.6_发布说明.md)
 - [产品需求](doc/1128_FineDO_PRD.md) · [总体设计](doc/1128_FineDO_Overall_Architecture.md)

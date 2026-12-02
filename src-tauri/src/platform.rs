@@ -276,7 +276,11 @@ fn platform_setup(app: &mut App, startup_at: i64, is_test: bool) -> AppResult<()
     platform_log_result(confirmation.set_always_on_top(settings.always_on_top));
     platform_bind_windows(&main, &confirmation);
     #[cfg(windows)]
-    platform_log_result(platform_windows::bind(&main));
+    {
+        // 确认窗口保留系统标题栏，在显示前与页面顶部同色。
+        platform_log_result(platform_windows::set_caption_theme(&confirmation));
+        platform_log_result(platform_windows::bind(&main));
+    }
 
     // 新安装在首次引导确认后设置自启，这里仅补齐已引导的旧数据。
     if !is_test
@@ -694,10 +698,11 @@ fn platform_log_result<T, E: std::fmt::Display>(result: Result<T, E>) {
 
 #[cfg(windows)]
 mod platform_windows {
-    //! 在 Tauri 主窗口的原生生命周期接入 Windows 会话和电源消息。
+    //! 负责 Windows 原生窗框和窗口生命周期中的系统消息。
 
     use tauri::Manager;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR};
     use windows_sys::Win32::System::RemoteDesktop::{
         WTSActive, WTSConnectState, WTSFreeMemory, WTSQuerySessionInformationW,
         WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
@@ -706,10 +711,12 @@ mod platform_windows {
     use windows_sys::Win32::System::StationsAndDesktops::{
         CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_READOBJECTS, UOI_NAME,
     };
+    use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, WM_ENDSESSION, WM_NCDESTROY,
-        WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMECHANGE, WM_WTSSESSION_CHANGE,
+        SystemParametersInfoW, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, SPI_GETHIGHCONTRAST,
+        WM_ENDSESSION, WM_NCDESTROY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMECHANGE,
+        WM_WTSSESSION_CHANGE,
     };
 
     use super::{
@@ -718,6 +725,65 @@ mod platform_windows {
     };
 
     const PLATFORM_WINDOWS_SUBCLASS_ID: usize = 1;
+    // COLORREF 使用 0x00BBGGRR，对应基础主题中的 --chrome 和 --ink。
+    const PLATFORM_WINDOWS_CAPTION_COLOR: COLORREF = 0x00F3_EDF1;
+    const PLATFORM_WINDOWS_CAPTION_TEXT_COLOR: COLORREF = 0x0047_2029;
+
+    /// Windows 11 原生标题栏用应用配色，高对比度及不支持着色的系统保留原生默认值。
+    pub(super) fn set_caption_theme(window: &WebviewWindow) -> AppResult<()> {
+        if platform_windows_is_high_contrast() {
+            return Ok(());
+        }
+        let hwnd = window
+            .hwnd()
+            .map_err(|error| platform_error("WINDOW_ERROR", "无法取得窗口句柄", error))?
+            .0 as HWND;
+
+        // 同时设定文本色，避免深色系统主题下标题文字失去对比度。
+        for (attribute, color) in [
+            (DWMWA_CAPTION_COLOR, PLATFORM_WINDOWS_CAPTION_COLOR),
+            (DWMWA_TEXT_COLOR, PLATFORM_WINDOWS_CAPTION_TEXT_COLOR),
+        ] {
+            let result = unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    attribute as u32,
+                    (&color as *const COLORREF).cast(),
+                    std::mem::size_of_val(&color) as u32,
+                )
+            };
+            if result < 0 {
+                return Err(platform_error(
+                    "WINDOW_ERROR",
+                    "无法设置原生标题栏配色",
+                    format_args!("HRESULT {result:#010X}"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// 读取系统对比度，无法读取时保留系统默认标题栏配色。
+    fn platform_windows_is_high_contrast() -> bool {
+        let size = std::mem::size_of::<HIGHCONTRASTW>() as u32;
+        let mut contrast = HIGHCONTRASTW {
+            cbSize: size,
+            ..Default::default()
+        };
+        let queried = unsafe {
+            SystemParametersInfoW(
+                SPI_GETHIGHCONTRAST,
+                size,
+                (&mut contrast as *mut HIGHCONTRASTW).cast(),
+                0,
+            )
+        };
+        if queried == 0 {
+            eprintln!("Findo 无法读取系统对比度: {}", std::io::Error::last_os_error());
+            return true;
+        }
+        contrast.dwFlags & HCF_HIGHCONTRASTON != 0
+    }
 
     /// 在 UI 线程注册回调，主窗口销毁时释放回调所持的宿主句柄。
     pub(super) fn bind(window: &WebviewWindow) -> AppResult<()> {

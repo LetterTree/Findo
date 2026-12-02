@@ -81,9 +81,9 @@ export interface Totals {
 export interface Statistics {
   range: { startDate: string; endDateExclusive: string; timeZone: string };
   totals: Totals;
-  trend: ({ date: string } & Totals)[];
-  byTask: { taskId: string; taskName: string; tagId: string; seconds: number }[];
-  byTag: { tagId: string; tagName: string; seconds: number }[];
+  trend: ({ date: string; byTask: { taskId: string; seconds: number }[] } & Totals)[];
+  byTask: { taskId: string; taskName: string; tagId: string | null; seconds: number }[];
+  byTag: { tagId: string | null; tagName: string; seconds: number }[];
   completedTaskCount: number;
   taskStatusCounts?: Partial<Record<TaskStatus, number>>;
 }

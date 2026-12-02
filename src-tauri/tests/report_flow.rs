@@ -42,9 +42,10 @@ fn reports_merge_all_unallocated_time_across_days() {
         "totalSeconds":5400, "workSeconds":3600, "restSeconds":720,
         "unallocatedSeconds":1080
     }));
+    let daily_tasks = json!([{"taskId":"a", "seconds":1200}, {"taskId":"b", "seconds":600}]);
     assert_eq!(report["trend"], json!([
-        {"date":"2026-11-28", "totalSeconds":2400, "workSeconds":1800, "restSeconds":360, "unallocatedSeconds":240},
-        {"date":"2026-11-29", "totalSeconds":3000, "workSeconds":1800, "restSeconds":360, "unallocatedSeconds":840}
+        {"date":"2026-11-28", "totalSeconds":2400, "workSeconds":1800, "restSeconds":360, "unallocatedSeconds":240, "byTask":daily_tasks},
+        {"date":"2026-11-29", "totalSeconds":3000, "workSeconds":1800, "restSeconds":360, "unallocatedSeconds":840, "byTask":daily_tasks}
     ]));
     assert_eq!(report["byTask"][0]["taskId"], "a");
     assert_eq!(report["byTask"][0]["seconds"], 2_400);
@@ -71,6 +72,34 @@ fn report_test_add_rest(
          VALUES (?1, 'manual_backfill', 'confirmed', ?2, ?3, ?4, ?3, ?3)",
         rusqlite::params![id, report_test_timestamp(start), report_test_timestamp(end), rest_seconds],
     ).expect("写入休息样本");
+}
+
+/// 任务日柱只聚合同一天的任务用时，有休息或无记录时任务切片为空。
+#[test]
+fn reports_trend_merges_task_allocations_per_day() {
+    let connection = report_test_open_sample();
+    for (id, start, end, rest) in [
+        ("task-again", "2026-11-29T09:00:00+08:00", "2026-11-29T10:00:00+08:00", 900),
+        ("only-rest", "2026-11-30T10:00:00+08:00", "2026-11-30T10:30:00+08:00", 1800),
+    ] {
+        report_test_add_rest(&connection, id, start, end, rest);
+    }
+    connection.execute(
+        "INSERT INTO time_allocations (time_entry_id, task_id, position, duration_seconds)
+         VALUES ('task-again', 'a', 0, 1800)",
+        [],
+    ).expect("添加同一天的第二笔任务用时");
+    let input = serde_json::from_value(json!({
+        "range":{"period":"custom","startDate":"2026-11-28","endDateExclusive":"2026-12-02"},
+        "timeZone":"Asia/Hong_Kong"
+    })).expect("解析跨日统计条件");
+    let report = serde_json::to_value(reports::statistics_query(&connection, input).unwrap()).unwrap();
+    let days = report["trend"].as_array().unwrap();
+    assert_eq!(days[0]["byTask"], json!([{"taskId":"a", "seconds":1200}, {"taskId":"b", "seconds":600}]));
+    assert_eq!(days[1]["byTask"], json!([{"taskId":"a", "seconds":3000}, {"taskId":"b", "seconds":600}]));
+    assert_eq!(days[2]["restSeconds"], 1800);
+    assert_eq!(days[2]["byTask"], json!([]));
+    assert_eq!(days[3]["byTask"], json!([]));
 }
 
 /// 同一天只移除覆盖 04:00 的纯休息，核对边界和整体统计。
@@ -114,8 +143,9 @@ fn reports_today_activity_excludes_rest_only_when_it_covers_four() {
 
     let input = serde_json::from_value(request).expect("解析统计条件");
     let totals = serde_json::to_value(reports::statistics_query(&connection, input).unwrap()).unwrap();
+    // 今日和统计都扣除命中的休息，统计额外包含待补标时间。
     assert_eq!(totals["totals"], json!({
-        "totalSeconds":15600,"workSeconds":3600,"restSeconds":11160,"unallocatedSeconds":840
+        "totalSeconds":8400,"workSeconds":3600,"restSeconds":3960,"unallocatedSeconds":840
     }));
     let period_seconds: i64 = periods.iter().map(|period| {
         let seconds: i64 = period["parts"].as_array().unwrap().iter()
@@ -123,7 +153,7 @@ fn reports_today_activity_excludes_rest_only_when_it_covers_four() {
         assert_eq!(seconds, period["endedAt"].as_i64().unwrap() - period["startedAt"].as_i64().unwrap());
         seconds
     }).sum();
-    assert_eq!(period_seconds + 600 + 7200, totals["totals"]["totalSeconds"].as_i64().unwrap());
+    assert_eq!(period_seconds + 600, totals["totals"]["totalSeconds"].as_i64().unwrap());
 }
 
 /// 跨日记录各切片遵循原始区间判定，扣完休息仍保留任务和未分配。
@@ -156,6 +186,42 @@ fn reports_today_activity_excludes_matching_rest_from_both_days() {
             ]}],
             "excludedRestSeconds": excluded
         }));
+
+        // 统计当天和所在周各自只有这段记录的当天切片。
+        for period in ["day", "week"] {
+            let input = serde_json::from_value(json!({
+                "range":{"period":period,"anchorDate":date}, "timeZone":"Asia/Hong_Kong"
+            })).expect("解析当天或当周统计条件");
+            let report = serde_json::to_value(reports::statistics_query(&connection, input).unwrap()).unwrap();
+            let expected = json!({
+                "totalSeconds":part_seconds * 2, "workSeconds":part_seconds,
+                "restSeconds":0, "unallocatedSeconds":part_seconds
+            });
+            assert_eq!(report["totals"], expected);
+            let trend = report["trend"].as_array().unwrap();
+            let day = trend.iter().find(|item| item["date"] == date).expect("趋势包含查询当天");
+            assert_eq!(day["totalSeconds"], expected["totalSeconds"]);
+            assert_eq!(day["restSeconds"], 0);
+        }
+    }
+
+    let mut request = json!({"range":{"period":"month","anchorDate":"2026-11-30"}, "timeZone":"Asia/Hong_Kong"});
+    let input = serde_json::from_value(request.clone()).expect("解析月统计条件");
+    let report = serde_json::to_value(reports::statistics_query(&connection, input).unwrap()).unwrap();
+    assert_eq!(report["totals"], json!({"totalSeconds":7200, "workSeconds":3600, "restSeconds":0, "unallocatedSeconds":3600}));
+    assert_eq!(report["byTask"][0]["seconds"], 3600);
+    assert_eq!(report["byTag"][0]["seconds"], 3600);
+
+    // 两种导出均包含同一笔跨日记录的全部分类时长。
+    let directory = tempfile::tempdir().expect("创建隔离导出目录");
+    for format in ["csv", "xlsx"] {
+        request["format"] = json!(format);
+        let input = serde_json::from_value(request.clone()).expect("解析导出条件");
+        let path = directory.path().join(format!("finedo.{format}"));
+        let export = reports::export_time_entries(&connection, input, &path).expect("完成导出");
+        let metadata = serde_json::to_value(export).unwrap();
+        assert_eq!(metadata["exportedSeconds"], 21600);
+        assert_eq!(metadata["rowCount"], 6);
     }
 }
 
@@ -174,6 +240,14 @@ fn reports_today_activity_uses_local_four_on_dst_date() {
     assert_eq!(activity["periods"][0]["id"], "dst-before-four");
     assert_eq!(activity["periods"][0]["parts"][0]["seconds"], 1800);
     assert_eq!(activity["excludedRestSeconds"], 1800);
+
+    let input = serde_json::from_value(json!({
+        "range":{"period":"day","anchorDate":"2026-03-08"}, "timeZone":"America/New_York"
+    })).expect("解析统计条件");
+    let result = reports::statistics_query(&connection, input).expect("计算当地统计");
+    let report = serde_json::to_value(result).expect("读取统计结果");
+    assert_eq!(report["totals"]["restSeconds"], 1800);
+    assert_eq!(report["trend"][0]["totalSeconds"], 1800);
 }
 
 /// RP-02 导出 CSV 对账统一分类及原始标记状态，并验证 XLSX 容器生成。

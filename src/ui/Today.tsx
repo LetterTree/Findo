@@ -1,9 +1,9 @@
 // 今日总览。宿主负责计时和流水投影，本页负责展示分段分布、每日合计和待办任务。
-import { useState } from 'react';
 import { CheckCircle2, Clock3, Pause, Play } from 'lucide-react';
 import { call } from '../application/client';
-import { roundedMinutes, secondsPerMinute } from '../domain/allocation';
-import { clockAt, dateKey, digital, duration, Empty, InlineError, reportInput, SectionTitle, taskStatusLabels, useAction, useHostNow, useResource } from './shared';
+import { roundedMinutes } from '../domain/allocation';
+import { PeriodChart } from './PeriodChart';
+import { dateKey, digital, duration, Empty, InlineError, reportInput, SectionTitle, taskStatusLabels, useAction, useHostNow, useResource } from './shared';
 import type { Statistics, Tag, Task, Timer, TodayActivity } from './types';
 
 interface TodayProps {
@@ -31,11 +31,6 @@ function activityPartDisplay(part: ActivityPart, colors: ReadonlyMap<string, str
   return { label: part.taskName ?? '历史任务', color: colors.get(part.taskId ?? '') ?? taskColors[0] };
 }
 
-/** 柱高和明细合计使用实际计入今日的分配时长。 */
-function activitySeconds(period: ActivityPeriod) {
-  return period.parts.reduce((sum, part) => sum + part.seconds, 0);
-}
-
 /** 将当前计时与已结算的当日数据呈现在同一工作台。 */
 export function Today({ timer, sampledAt, reminderIntervalMinutes, timerError, onTimerChanged, onTasks, onReports }: TodayProps) {
   const now = useHostNow(timer, sampledAt);
@@ -53,72 +48,33 @@ export function Today({ timer, sampledAt, reminderIntervalMinutes, timerError, o
   return <div className="today-dashboard">
     <TimerPanel timer={timer} now={now} reminderIntervalMinutes={reminderIntervalMinutes} error={timerError} onChanged={onTimerChanged} />
     <ActivityChart periods={activity?.periods} colors={colors} error={overview.error} />
-    <TimeBreakdown stats={stats} excludedRestSeconds={activity?.excludedRestSeconds ?? 0} colors={colors} onReports={onReports} />
+    <TimeBreakdown stats={stats} colors={colors} onReports={onReports} />
     <OpenTasks tasks={taskData.value?.[0]} tags={taskData.value?.[1]} error={taskData.error} onTasks={onTasks} />
   </div>;
 }
 
-/** 按确认区间顺序画等宽堆叠柱，柱高和内部比例使用真实时长。 */
+/** 将今日独有的休息、未分配和任务颜色交给共用柱图。 */
 function ActivityChart({ periods, colors, error }: { periods?: ActivityPeriod[]; colors: ReadonlyMap<string, string>; error: string }) {
-  const [selectedId, setSelectedId] = useState<string>();
-  const selected = periods?.find((period) => period.id === selectedId) ?? periods?.[0];
-  const longest = periods?.reduce((highest, period) => Math.max(highest, activitySeconds(period)), 0) ?? 0;
-  const step = Math.ceil(roundedMinutes(longest) / 3) * secondsPerMinute || secondsPerMinute;
-  const maximum = step * 3;
+  const chartPeriods = periods?.map((period) => ({
+    ...period,
+    parts: period.parts.map((part) => ({
+      id: part.taskId ?? part.kind, kind: part.kind, seconds: part.seconds, ...activityPartDisplay(part, colors),
+    })),
+  }));
   return <section className="surface today-activity" aria-labelledby="today-activity-title">
     <header className="section-title"><h2 id="today-activity-title">任务用时</h2><span className="muted today-chart-caption">每柱一段已确认记录</span></header>
-    <InlineError text={error} />
-    {selected ? <>
-      <div className="today-chart">
-        <div className="today-chart-scale" aria-hidden="true">
-          {[maximum, step * 2, step, 0].map((seconds) => <span key={seconds}>{duration(seconds)}</span>)}
-        </div>
-        <div className="today-chart-scroll">
-          <ol className="today-chart-columns" aria-label="已确认区间，按时间顺序排列">
-            {periods?.map((period, index) => <ActivityColumn key={period.id} period={period} position={index + 1}
-              maximum={maximum} colors={colors} isSelected={period.id === selected.id} onSelect={() => setSelectedId(period.id)} />)}
-          </ol>
-        </div>
-      </div>
-      <div className="today-period-detail">
-        <p><strong>{clockAt(selected.startedAt)}–{clockAt(selected.endedAt)}</strong><span>{duration(activitySeconds(selected))}</span></p>
-        <ul className="legend" aria-label="所选区间的分配">
-          {selected.parts.map((part) => {
-            const { color, label } = activityPartDisplay(part, colors);
-            return <li key={part.taskId ?? part.kind}><i style={{ background: color }} aria-hidden="true" />{label}<b>{duration(part.seconds)}</b></li>;
-          })}
-        </ul>
-      </div>
-    </> : !error && <Empty>{periods ? '今天暂无已确认的记录' : '正在读取今天的记录…'}</Empty>}
+    <PeriodChart periods={chartPeriods} error={error} emptyText="今天暂无已确认的记录" />
   </section>;
 }
 
-/** 一根柱子包含实时时长与可通过键盘查看的分配明细。 */
-function ActivityColumn({ period, position, maximum, colors, isSelected, onSelect }: {
-  period: ActivityPeriod; position: number; maximum: number; colors: ReadonlyMap<string, string>; isSelected: boolean; onSelect: () => void;
+/** 展示宿主已扣除凌晨休息后的汇总。 */
+function TimeBreakdown({ stats, colors, onReports }: {
+  stats?: Statistics; colors: ReadonlyMap<string, string>; onReports: () => void;
 }) {
-  const span = activitySeconds(period);
-  const parts = period.parts.map((part) => ({ ...part, ...activityPartDisplay(part, colors) }));
-  const descriptionId = `today-period-${position}-detail`;
-  return <li>
-    <button type="button" className="today-period-stack" data-selected={isSelected || undefined} style={{ height: `${span / maximum * 100}%` }}
-      aria-label={`区间 ${position}，${clockAt(period.startedAt)} 至 ${clockAt(period.endedAt)}，${duration(span)}`}
-      aria-describedby={descriptionId} onFocus={onSelect} onPointerEnter={onSelect} onClick={onSelect}>
-      {parts.map(({ taskId, kind, seconds, label, color }) => <span key={taskId ?? kind} className="today-period-part"
-        data-kind={kind} style={{ background: color, flex: seconds }} aria-hidden="true" title={`${label} · ${duration(seconds)}`} />)}
-    </button>
-    <span id={descriptionId} hidden>{parts.map(({ label, seconds }) => `${label} ${duration(seconds)}`).join('，')}</span>
-  </li>;
-}
-
-/** 汇总各项时长，扣除跨过凌晨 04:00 的记录中的休息。 */
-function TimeBreakdown({ stats, excludedRestSeconds, colors, onReports }: {
-  stats?: Statistics; excludedRestSeconds: number; colors: ReadonlyMap<string, string>; onReports: () => void;
-}) {
-  const totalSeconds = Math.max(0, (stats?.totals.totalSeconds ?? 0) - excludedRestSeconds);
+  const totalSeconds = stats?.totals.totalSeconds ?? 0;
   const slices = [
     ...(stats?.byTask ?? []).map(({ taskId, taskName, seconds }) => ({ id: taskId, taskId, taskName, seconds, kind: 'task' } as const)),
-    { id: 'rest', taskId: null, taskName: null, seconds: (stats?.totals.restSeconds ?? 0) - excludedRestSeconds, kind: 'rest' } as const,
+    { id: 'rest', taskId: null, taskName: null, seconds: stats?.totals.restSeconds ?? 0, kind: 'rest' } as const,
     { id: 'unallocated', taskId: null, taskName: null, seconds: stats?.totals.unallocatedSeconds ?? 0, kind: 'unallocated' } as const,
   ].filter(({ seconds }) => seconds > 0);
   const details = slices.map((slice) => ({ ...slice, ...activityPartDisplay(slice, colors) }));

@@ -122,10 +122,19 @@ impl DurationTotals {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct TrendDay {
     date: NaiveDate,
     #[serde(flatten)]
     totals: DurationTotals,
+    by_task: Vec<TrendTaskDuration>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TrendTaskDuration {
+    task_id: String,
+    seconds: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -261,11 +270,18 @@ struct ProjectedRow<'entry> {
     slice_end: i64,
 }
 
+enum RestPolicy {
+    // 统计工作台扣除覆盖凌晨四点的休息。
+    ExcludeOvernight,
+    // 导出摘要对应完整明细。
+    IncludeAll,
+}
+
 /// 读取同一快照并计算总览、自然日趋势、任务和标签。
 pub fn statistics_query(conn: &Connection, input: StatisticsInput) -> AppResult<StatisticsResult> {
     let calendar = reports_calendar_build(&input)?;
     let snapshot = reports_snapshot_read(conn, &input, &calendar)?;
-    reports_statistics_build(&snapshot, calendar)
+    reports_statistics_build(&snapshot, calendar, RestPolicy::ExcludeOvernight)
 }
 
 /// 返回今日图的已确认区间和从今日汇总扣除的休息时长。
@@ -295,8 +311,7 @@ fn reports_today_periods(
         if row.entry.mark_status != "confirmed" {
             return Ok(());
         }
-        // 原始区间决定整条休息是否排除，只扣除现有规则分摊到本日的秒数。
-        if matches!(row.category, Category::Rest) && reports_entry_covers_four(row.entry, zone)? {
+        if reports_row_is_excluded_rest(&row, zone)? {
             result.excluded_rest_seconds += row.seconds;
             return Ok(());
         }
@@ -323,8 +338,12 @@ fn reports_today_periods(
     Ok(result)
 }
 
-/// 判断原始半开区间是否覆盖任一天的本地 04:00。
-fn reports_entry_covers_four(entry: &TimeEntry, zone: Tz) -> AppResult<bool> {
+/// 休息排除以原始半开区间为准，逐日统计只扣除分摊到该日的休息秒数。
+fn reports_row_is_excluded_rest(row: &ProjectedRow<'_>, zone: Tz) -> AppResult<bool> {
+    if !matches!(row.category, Category::Rest) {
+        return Ok(false);
+    }
+    let entry = row.entry;
     let start = DateTime::from_timestamp(entry.start, 0)
         .ok_or_else(|| reports_integrity_error("记录起点超出支持范围"))?;
     let last = DateTime::from_timestamp(entry.end - 1, 0)
@@ -683,6 +702,7 @@ fn reports_entry_rows_visit<'entry>(
 fn reports_statistics_build(
     snapshot: &Snapshot,
     calendar: Calendar,
+    rest_policy: RestPolicy,
 ) -> AppResult<StatisticsResult> {
     let mut totals = DurationTotals::default();
     let mut trend: Vec<_> = calendar
@@ -691,19 +711,29 @@ fn reports_statistics_build(
         .map(|day| TrendDay {
             date: day.date,
             totals: DurationTotals::default(),
+            by_task: Vec::new(),
         })
         .collect();
+    let mut trend_tasks: BTreeMap<(usize, &str), i64> = BTreeMap::new();
     let mut tasks: BTreeMap<String, TaskDuration> = BTreeMap::new();
     let mut tags: BTreeMap<Option<String>, TagDuration> = BTreeMap::new();
     let mut task_status_counts = BTreeMap::new();
     let mut counted_tasks = BTreeSet::new();
 
     reports_rows_visit(&snapshot.entries, &calendar.days, |row| {
+        // 合计、分类和趋势都消费同一批数据，任务占比使用扣除后的合计。
+        if matches!(rest_policy, RestPolicy::ExcludeOvernight)
+            && reports_row_is_excluded_rest(&row, calendar.zone)?
+        {
+            return Ok(());
+        }
         totals.reports_duration_add(&row.category, row.seconds);
         trend[row.day_index]
             .totals
             .reports_duration_add(&row.category, row.seconds);
         if let Category::Task(task) = row.category {
+            // 与任务排行使用相同的跨日分摊，同一天的多段用时合并。
+            *trend_tasks.entry((row.day_index, task.id.as_str())).or_default() += row.seconds;
             tasks
                 .entry(task.id.clone())
                 .or_insert_with(|| TaskDuration {
@@ -730,6 +760,12 @@ fn reports_statistics_build(
         Ok(())
     })?;
 
+    for ((day_index, task_id), seconds) in trend_tasks {
+        trend[day_index].by_task.push(TrendTaskDuration {
+            task_id: task_id.to_owned(),
+            seconds,
+        });
+    }
     let mut by_task: Vec<_> = tasks.into_values().collect();
     let mut by_tag: Vec<_> = tags.into_values().collect();
     by_task.sort_by(|left, right| {
@@ -916,7 +952,7 @@ fn reports_xlsx_write(
     sheet
         .autofilter(0, 0, row_count, 21)
         .map_err(reports_export_error)?;
-    let summary = reports_statistics_build(snapshot, calendar)?;
+    let summary = reports_statistics_build(snapshot, calendar, RestPolicy::IncludeAll)?;
     let sheet = workbook
         .add_worksheet()
         .set_name("摘要")

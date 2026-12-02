@@ -1,6 +1,6 @@
 [package]
 name = "finedo"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 rust-version = "1.85"
 description = "Findo 本地工作时间与任务记录"
@@ -35,7 +35,7 @@ tauri-plugin-dialog = { version = "2", optional = true }
 tokio = { version = "1", optional = true, features = ["time", "sync", "macros"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_RemoteDesktop", "Win32_System_StationsAndDesktops", "Win32_UI_Controls"] }
+windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_RemoteDesktop", "Win32_System_StationsAndDesktops", "Win32_UI_Controls"] }
 
 [build-dependencies]
 tauri-build = { version = "2", optional = true }

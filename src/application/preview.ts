@@ -1,6 +1,6 @@
 /** Vite 开发预览的演示数据。正式桌面版只通过 Rust 宿主读写。 */
 import { allocationIssue, allocationIssueText } from '../domain/allocation';
-import type { Edits, Entry, Statistics, Tag, Task, Timer, TodayActivity, Totals } from '../ui/types';
+import type { Edits, Entry, Period, Statistics, Tag, Task, Timer, TodayActivity, Totals } from '../ui/types';
 
 type Handler = (payload: never) => void;
 const listeners = new Map<string, Set<Handler>>();
@@ -131,6 +131,11 @@ function previewCoversFour(entry: Entry): boolean {
   return boundary.getTime() / 1000 < entry.endedAt;
 }
 
+/** 只有原流水覆盖四点的休息部分会从汇总和柱图中扣除。 */
+function previewIsExcludedRest(entry: Entry, part: TodayActivity['periods'][number]['parts'][number]): boolean {
+  return part.kind === 'rest' && previewCoversFour(entry);
+}
+
 /** 用演示流水生成今日柱图和休息扣除量。 */
 function previewActivity(date: string): TodayActivity {
   const { start, end } = previewDay(date);
@@ -138,35 +143,78 @@ function previewActivity(date: string): TodayActivity {
   const periods: TodayActivity['periods'] = [];
   for (const entry of entries) {
     if (entry.markStatus !== 'confirmed' || entry.startedAt >= end || entry.endedAt <= start) continue;
-    let parts = previewParts(entry, start, end);
-    if (entry.restSeconds > 0 && previewCoversFour(entry)) {
-      excludedRestSeconds += parts.find((part) => part.kind === 'rest')?.seconds ?? 0;
-      parts = parts.filter((part) => part.kind !== 'rest');
-    }
+    const parts = previewParts(entry, start, end).filter((part) => {
+      if (!previewIsExcludedRest(entry, part)) return true;
+      excludedRestSeconds += part.seconds;
+      return false;
+    });
     if (parts.length) periods.push({ id: entry.id, startedAt: Math.max(entry.startedAt, start), endedAt: Math.min(entry.endedAt, end), parts });
   }
   return { periods: periods.sort((left, right) => left.startedAt - right.startedAt), excludedRestSeconds };
 }
 
-/** 装配预览统计卡片与趋势。日统计和柱图使用同一天的范围。 */
-function report(date: string, period?: string): Statistics {
+/** 格式化预览统计的本地日期键。 */
+function previewDateKey(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/** 周从周一开始，月从当月一日开始。日历步进不使用固定秒数。 */
+function previewReportRange(date: string, period: Period) {
+  const start = new Date(`${date}T12:00`);
+  if (period === 'week') start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+  if (period === 'month') start.setDate(1);
+  const end = new Date(start);
+  if (period === 'month') end.setMonth(end.getMonth() + 1);
+  else end.setDate(end.getDate() + (period === 'week' ? 7 : 1));
+  return { start, end };
+}
+
+/** 将选定区间内的流水按日分摊、过滤，再汇总预览统计。 */
+function previewReport(date: string, period: Period = 'day'): Statistics {
+  const { start, end } = previewReportRange(date, period);
+  const range = { startDate: previewDateKey(start), endDateExclusive: previewDateKey(end), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
   const totals: Totals = { totalSeconds: 0, workSeconds: 0, restSeconds: 0, unallocatedSeconds: 0 };
   const secondsByTask = new Map<string, number>();
-  const day = period === 'day' ? previewDay(date) : undefined;
-  for (const entry of entries) {
-    for (const part of previewParts(entry, day?.start ?? entry.startedAt, day?.end ?? entry.endedAt)) {
-      totals.totalSeconds += part.seconds;
-      if (part.kind === 'rest') totals.restSeconds += part.seconds;
-      if (part.kind === 'unallocated') totals.unallocatedSeconds += part.seconds;
-      if (part.taskId) {
-        totals.workSeconds += part.seconds;
-        secondsByTask.set(part.taskId, (secondsByTask.get(part.taskId) ?? 0) + part.seconds);
-      }
+  const trend: Statistics['trend'] = [];
+  for (const cursor = new Date(start); cursor < end; cursor.setDate(cursor.getDate() + 1)) {
+    const bucket = previewReportDay(previewDateKey(cursor));
+    totals.totalSeconds += bucket.totalSeconds;
+    totals.workSeconds += bucket.workSeconds;
+    totals.restSeconds += bucket.restSeconds;
+    totals.unallocatedSeconds += bucket.unallocatedSeconds;
+    for (const { taskId, seconds } of bucket.byTask) {
+      secondsByTask.set(taskId, (secondsByTask.get(taskId) ?? 0) + seconds);
     }
+    trend.push(bucket);
   }
   const byTask = tasks.map((task) => ({ taskId: task.id, taskName: task.name, tagId: task.tagId, seconds: secondsByTask.get(task.id) ?? 0 })).filter((item) => item.seconds > 0);
   const byTag = tags.map((tag) => ({ tagId: tag.id, tagName: tag.name, seconds: byTask.filter((task) => task.tagId === tag.id).reduce((sum, task) => sum + task.seconds, 0) })).filter((tag) => tag.seconds > 0);
-  return { range: { startDate: date, endDateExclusive: date, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }, totals, trend: [{ date, ...totals }], byTask, byTag, completedTaskCount: tasks.filter((task) => task.status === 'completed').length };
+  const startAt = previewDay(range.startDate).start;
+  const endAt = previewDay(range.endDateExclusive).start;
+  const completedTaskCount = tasks.filter((task) => task.completedAt != null && task.completedAt >= startAt && task.completedAt < endAt).length;
+  return { range, totals, trend, byTask, byTag, completedTaskCount };
+}
+
+/** 累加当日范围内的可见分配，将同一天同一任务的用时合并。 */
+function previewReportDay(date: string) {
+  const { start, end } = previewDay(date);
+  const day = { date, totalSeconds: 0, workSeconds: 0, restSeconds: 0, unallocatedSeconds: 0 };
+  const secondsByTask = new Map<string, number>();
+  for (const entry of entries) {
+    for (const part of previewParts(entry, start, end)) {
+      if (previewIsExcludedRest(entry, part)) continue;
+      day.totalSeconds += part.seconds;
+      if (part.kind === 'rest') day.restSeconds += part.seconds;
+      if (part.kind === 'unallocated') day.unallocatedSeconds += part.seconds;
+      if (!part.taskId) continue;
+      day.workSeconds += part.seconds;
+      secondsByTask.set(part.taskId, (secondsByTask.get(part.taskId) ?? 0) + part.seconds);
+    }
+  }
+  const byTask = Array.from(secondsByTask, ([taskId, seconds]) => ({ taskId, seconds }));
+  return { ...day, byTask };
 }
 
 /** 注册预览事件。 */
@@ -182,7 +230,7 @@ export async function previewCall<T>(command: string, parameters: Record<string,
   const id = parameters.id as string;
   const segmentId = parameters.activeSegmentId as string;
   const edits = parameters.edits as Edits | undefined;
-  const input = parameters.input as Edits & { startedAt?: number; endedAt?: number; taskId?: string; markStatus?: string; tagId?: string; name?: string; color?: string; range?: { anchorDate: string; period?: string } };
+  const input = parameters.input as Edits & { startedAt?: number; endedAt?: number; taskId?: string; markStatus?: string; tagId?: string; name?: string; color?: string; range?: { anchorDate: string; period?: Period } };
   const now = currentTime();
   let result: unknown;
   switch (command) {
@@ -193,7 +241,7 @@ export async function previewCall<T>(command: string, parameters: Record<string,
     case 'settings_update': result = Object.assign(settings, input); break;
     case 'complete_onboarding': result = Object.assign(settings, input, { onboardingRequired: false }); break;
     case 'backup_database': return { status: 'cancelled' } as T;
-    case 'statistics_query': return report(input?.range?.anchorDate ?? new Date().toISOString().slice(0, 10), input?.range?.period) as T;
+    case 'statistics_query': return previewReport(input?.range?.anchorDate ?? previewDateKey(new Date()), input?.range?.period) as T;
     case 'today_activity_query': return previewActivity(input.range!.anchorDate) as T;
     case 'export_time_entries': return { status: 'cancelled' } as T;
     case 'time_entry_list': return structuredClone(entries.filter((item) => (!input?.markStatus || item.markStatus === input.markStatus) && (!input?.taskId || item.allocations.some((item) => item.taskId === input.taskId)))) as T;

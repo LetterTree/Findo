@@ -1,6 +1,8 @@
 // 桌面渲染入口与工作台导航。独立确认窗与主窗共用主题。
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, CalendarDays, ChartNoAxesColumnIncreasing, Clock3, LayoutDashboard, ListTodo, Settings as SettingsIcon, TimerReset } from 'lucide-react';
+import { isTauri } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { ArrowUpRight, ChartNoAxesColumnIncreasing, Clock3, LayoutDashboard, ListTodo, Minus, Settings as SettingsIcon, Square, SquaresExclude, TimerReset, X } from 'lucide-react';
 import { call, isConfirmationWindow, onQuickBackfill } from '../application/client';
 import { Confirmation } from './Confirmation';
 import { Reports } from './Reports';
@@ -37,7 +39,7 @@ function Workspace() {
     return { snapshot, sampledAt: performance.now() };
   }, 'workspace-timer');
   const preferences = useResource(() => call<Preferences>('settings_get'), 'workspace-preferences');
-  const current = navigation.find((entry) => entry.id === page);
+  const nativeWindow = isTauri();
   const viewTimeline = (taskId?: string) => { setTaskFilter(taskId); setPage('timeline'); };
   useEffect(() => {
     let active = true;
@@ -53,26 +55,71 @@ function Workspace() {
   }, []);
   return <div className="workspace">
     <aside className="sidebar">
-      <Brand />
+      <div className="sidebar-brand" data-tauri-drag-region={nativeWindow ? 'deep' : undefined}><Brand /></div>
       <nav aria-label="工作台">
         {navigation.map(({ id, label, icon: Icon }) => <button key={id} data-testid={`nav-${id}`} className={`nav-link${page === id ? ' active' : ''}`} aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} onClick={() => { if (id === 'timeline') setTaskFilter(undefined); setPage(id); }}><Icon size={18} strokeWidth={1.8} aria-hidden="true" /><span>{label}</span></button>)}
       </nav>
       <SidebarTimer timer={timer.value?.snapshot} sampledAt={timer.value?.sampledAt} onOpen={() => setPage('today')} />
     </aside>
     <div className="workspace-main">
-      <header className="topbar">
-        <span className="top-location"><span className="breadcrumb">工作台</span><b>{current?.label}</b></span>
-        <span className="top-date"><CalendarDays size={15} aria-hidden="true" />{new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())}</span>
-      </header>
-      <main className="page-body" key={page}>
-        {page === 'today' && <Today timer={timer.value?.snapshot} sampledAt={timer.value?.sampledAt} reminderIntervalMinutes={preferences.value?.reminderIntervalMinutes} timerError={timer.error} onTimerChanged={timer.refresh} onTasks={() => setPage('tasks')} onReports={() => setPage('statistics')} />}
-        {page === 'tasks' && <Tasks onTimeline={viewTimeline} />}
-        {page === 'timeline' && <Timeline taskFilter={taskFilter} quickBackfill={quickBackfill} onQuickBackfillOpened={() => setQuickBackfill(false)} />}
-        {page === 'statistics' && <Reports onTimeline={viewTimeline} />}
-        {page === 'settings' && <Settings />}
-      </main>
+      {nativeWindow && <WindowChrome />}
+      <div className="workspace-scroll" key={page}>
+        <main className="page-body">
+          {page === 'today' && <Today timer={timer.value?.snapshot} sampledAt={timer.value?.sampledAt} reminderIntervalMinutes={preferences.value?.reminderIntervalMinutes} timerError={timer.error} onTimerChanged={timer.refresh} onTasks={() => setPage('tasks')} onReports={() => setPage('statistics')} />}
+          {page === 'tasks' && <Tasks onTimeline={viewTimeline} />}
+          {page === 'timeline' && <Timeline taskFilter={taskFilter} quickBackfill={quickBackfill} onQuickBackfillOpened={() => setQuickBackfill(false)} />}
+          {page === 'statistics' && <Reports onTimeline={viewTimeline} />}
+          {page === 'settings' && <Settings />}
+        </main>
+      </div>
     </div>
     {preferences.value?.onboardingRequired && <Onboarding onFinished={() => { preferences.refresh(); timer.refresh(); }} />}
+  </div>;
+}
+
+/** 只在桌面主窗保留原生窗口操作，空白区域由 Tauri 处理拖动和双击。 */
+function WindowChrome() {
+  const [maximized, setMaximized] = useState(false);
+  const desktopWindow = getCurrentWindow();
+  const maximizeLabel = maximized ? '还原' : '最大化';
+
+  useEffect(() => {
+    const currentWindow = getCurrentWindow();
+    let active = true;
+    let release: (() => void) | undefined;
+
+    /** 复用系统尺寸事件，让拖靠、双击和按钮共用一个最大化状态。 */
+    async function syncMaximized() {
+      try {
+        const value = await currentWindow.isMaximized();
+        if (active) setMaximized(value);
+      } catch (error) {
+        console.error('Findo 无法读取窗口状态', error);
+      }
+    }
+
+    void currentWindow.onResized(syncMaximized).then((unlisten) => {
+      if (active) release = unlisten;
+      else unlisten();
+    }).catch((error: unknown) => console.error('Findo 无法监听窗口尺寸', error));
+    void syncMaximized();
+    return () => { active = false; release?.(); };
+  }, []);
+
+  /** 交给宿主处理窗口操作，关闭仍走现有的托盘逻辑。 */
+  function applyWindowAction(action: 'minimize' | 'toggleMaximize' | 'close') {
+    void desktopWindow[action]().catch((error: unknown) => console.error('Findo 窗口操作失败', error));
+  }
+
+  return <div className="window-chrome">
+    <div className="window-drag-region" data-tauri-drag-region aria-hidden="true" />
+    <div className="window-actions" role="group" aria-label="窗口控制">
+      <button type="button" aria-label="最小化" title="最小化" onClick={() => applyWindowAction('minimize')}><Minus size={15} aria-hidden="true" /></button>
+      <button type="button" aria-label={maximizeLabel} title={maximizeLabel} onClick={() => applyWindowAction('toggleMaximize')}>
+        {maximized ? <SquaresExclude size={13} aria-hidden="true" /> : <Square size={13} aria-hidden="true" />}
+      </button>
+      <button type="button" className="window-close" aria-label="关闭" title="关闭" onClick={() => applyWindowAction('close')}><X size={16} aria-hidden="true" /></button>
+    </div>
   </div>;
 }
 

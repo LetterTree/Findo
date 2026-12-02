@@ -52,23 +52,20 @@
 .today-chart-scale { display: flex; flex-direction: column; justify-content: space-between; height: var(--chart-height); text-align: right; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; line-height: 12px; white-space: nowrap; }
 .today-chart-scale > :first-child { transform: translateY(-50%); }
 .today-chart-scale > :last-child { transform: translateY(50%); }
-.today-chart-scroll { overflow: auto hidden; }
+/* 柱宽与留白随列一起收缩，所有时段始终排在可见范围内。 */
 .today-chart-columns {
   --chart-grid: color-mix(in srgb, var(--accent) 8%, var(--border));
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: clamp(32px, 7%, 48px);
-  gap: 7px;
+  display: flex;
   height: var(--chart-height);
-  min-width: max-content;
+  min-width: 0;
   margin: 0;
   padding: 0 3px;
   background: repeating-linear-gradient(to top, var(--chart-grid) 0 1px, transparent 1px calc(100% / 3));
   border-top: 1px solid var(--chart-grid);
   list-style: none;
 }
-.today-chart-columns li { display: flex; align-items: end; height: 100%; min-height: 0; }
-.today-period-stack { display: flex; flex-direction: column-reverse; width: 100%; min-height: 2px; padding: 0; overflow: hidden; border: 0; border-radius: 6px 6px 2px 2px; background: transparent; }
+.today-chart-columns li { display: flex; align-items: end; flex: 0 1 55px; min-width: 0; }
+.today-period-stack { display: flex; flex-direction: column-reverse; width: 88%; min-height: 2px; padding: 0; overflow: hidden; border: 0; border-radius: 6px 6px 2px 2px; background: transparent; }
 .today-period-stack:is([data-selected], :hover, :focus-visible) { outline: 2px solid var(--accent-dark); outline-offset: -2px; }
 .today-period-stack:focus-visible { outline-offset: 0; }
 .today-period-part { min-height: 0; width: 100%; }
