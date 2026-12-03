@@ -6,7 +6,7 @@ Findo 是一款 Windows 桌面应用，把待办、时间记录和复盘放在�
 
 ## 名字和图标
 
-Findo 把 **Find** 和 **Do** 叠在一个 `d` 上，呼应「看看时间花在哪儿了」。发音让人想到常见的小狗名 Fido，所以图标做成一枚狗牌。牌身的三块色片对应确认窗里用分隔条切开的时间。
+Findo 把 **Find** 和 **Do** 叠在一个 `d` 上，呼应「看看时间花在哪儿了」。发音让人想到常见的小狗名 Fido，所以图标做成一枚狗牌。牌身的三块色片对应确认窗里用分隔条切开的时间。鼠标移到顶栏品牌上时，狗牌会绕挂孔轻摆一下。
 
 ## 主要功能
 
@@ -22,27 +22,27 @@ Findo 把 **Find** 和 **Do** 叠在一个 `d` 上，呼应「看看时间花在
 
 ### 今日概览
 
-![今日概览显示当前计时、时段柱图、时间去向和待办任务](doc/screenshots/1202_today.png)
+![默认大小的工作台显示顶部导航、当前计时、时段柱图、时间去向和待办任务](doc/screenshots/1203_today.png)
 
 ### 工作确认
 
-![工作确认窗中选了两个任务和休息，可拖动分隔条改变时长](doc/screenshots/1202_confirmation.png)
+![工作确认窗中选了两个任务和休息，可拖动分隔条改变时长](doc/screenshots/1203_confirmation.png)
 
 ### 时间统计
 
-![时间统计日视图显示按具体任务拆分的时段柱图与白底汇总卡](doc/screenshots/1202_statistics.png)
+![时间统计日视图显示按类别拆分的时段柱图与白底汇总卡](doc/screenshots/1203_statistics.png)
 
 ## 安装与运行
 
-Findo 0.1.6 面向 **Windows x64**，运行需要 Microsoft Edge WebView2 Runtime。
+Findo 0.1.7 面向 **Windows x64**，运行需要 Microsoft Edge WebView2 Runtime。
 
 ### 免安装版
 
-手上已有 `Findo.exe` 时，双击即可运行。使用开机自启时，先把程序放到固定目录，再保存自启设置。
+从 [GitHub 下载 Findo.exe](https://github.com/LetterTree/Findo/releases/download/v0.1.7/Findo.exe)，双击即可运行。使用开机自启时，先把程序放到固定目录，再保存自启设置。
 
 ### 从源码安装
 
-在 Windows 上安装 Node.js 22.18 或更新版本、Rust MSVC 工具链和 Visual Studio C++ 构建工具。下载并解压源码后，在项目根目录运行下面的命令。[v0.1.6 源码标签](https://github.com/LetterTree/Findo/tree/v0.1.6)
+在 Windows 上安装 Node.js 22.18 或更新版本、Rust MSVC 工具链和 Visual Studio C++ 构建工具。下载并解压源码后，在项目根目录运行下面的命令。[v0.1.7 源码标签](https://github.com/LetterTree/Findo/tree/v0.1.7)
 
 ```powershell
 npm ci
@@ -65,4 +65,5 @@ npm run tauri dev
 - `npm run dev` 可用演示数据在浏览器中预览，访问 `/?window=confirmation` 可单独预览确认窗。
 - `npm test` 运行前端分配与数据库迁移测试。
 - 在 `src-tauri` 中运行 `cargo test --locked --no-default-features`，验证计时、存储、流水和统计。
+- [0.1.7 发布说明](doc/1203_Findo_0.1.7_发布说明.md)
 - [0.1.6 发布说明](doc/1202_Findo_0.1.6_发布说明.md)

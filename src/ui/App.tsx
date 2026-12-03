@@ -54,31 +54,42 @@ function Workspace() {
     return () => { active = false; release?.(); };
   }, []);
   return <div className="workspace">
-    <aside className="sidebar">
-      <div className="sidebar-brand" data-tauri-drag-region={nativeWindow ? 'deep' : undefined}><Brand /></div>
-      <nav aria-label="工作台">
-        {navigation.map(({ id, label, icon: Icon }) => <button key={id} data-testid={`nav-${id}`} className={`nav-link${page === id ? ' active' : ''}`} aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} onClick={() => { if (id === 'timeline') setTaskFilter(undefined); setPage(id); }}><Icon size={18} strokeWidth={1.8} aria-hidden="true" /><span>{label}</span></button>)}
-      </nav>
-      <SidebarTimer timer={timer.value?.snapshot} sampledAt={timer.value?.sampledAt} onOpen={() => setPage('today')} />
-    </aside>
-    <div className="workspace-main">
-      {nativeWindow && <WindowChrome />}
-      <div className="workspace-scroll" key={page}>
-        <main className="page-body">
-          {page === 'today' && <Today timer={timer.value?.snapshot} sampledAt={timer.value?.sampledAt} reminderIntervalMinutes={preferences.value?.reminderIntervalMinutes} timerError={timer.error} onTimerChanged={timer.refresh} onTasks={() => setPage('tasks')} onReports={() => setPage('statistics')} />}
-          {page === 'tasks' && <Tasks onTimeline={viewTimeline} />}
-          {page === 'timeline' && <Timeline taskFilter={taskFilter} quickBackfill={quickBackfill} onQuickBackfillOpened={() => setQuickBackfill(false)} />}
-          {page === 'statistics' && <Reports onTimeline={viewTimeline} />}
-          {page === 'settings' && <Settings />}
-        </main>
-      </div>
+    <header className="workspace-header">
+      <div className="header-brand" data-tauri-drag-region={nativeWindow ? 'deep' : undefined}><Brand /></div>
+      <WorkspaceNav page={page} onNavigate={(next) => { if (next === 'timeline') setTaskFilter(undefined); setPage(next); }} />
+      {nativeWindow && <div className="window-drag-region" data-tauri-drag-region aria-hidden="true" />}
+      <HeaderTimer timer={timer.value?.snapshot} sampledAt={timer.value?.sampledAt} onOpen={() => setPage('today')} />
+      {nativeWindow && <WindowControls />}
+    </header>
+    <div className="workspace-scroll" key={page}>
+      <main className="page-body">
+        {page === 'today' && <Today timer={timer.value?.snapshot} sampledAt={timer.value?.sampledAt} reminderIntervalMinutes={preferences.value?.reminderIntervalMinutes} timerError={timer.error} onTimerChanged={timer.refresh} onTasks={() => setPage('tasks')} onReports={() => setPage('statistics')} />}
+        {page === 'tasks' && <Tasks onTimeline={viewTimeline} />}
+        {page === 'timeline' && <Timeline taskFilter={taskFilter} quickBackfill={quickBackfill} onQuickBackfillOpened={() => setQuickBackfill(false)} />}
+        {page === 'statistics' && <Reports onTimeline={viewTimeline} />}
+        {page === 'settings' && <Settings />}
+      </main>
     </div>
     {preferences.value?.onboardingRequired && <Onboarding onFinished={() => { preferences.refresh(); timer.refresh(); }} />}
   </div>;
 }
 
-/** 只在桌面主窗保留原生窗口操作，空白区域由 Tauri 处理拖动和双击。 */
-function WindowChrome() {
+/** 用当前页面推导同一块白框的位置，切换入口共用滑动效果。 */
+function WorkspaceNav({ page, onNavigate }: { page: Page; onNavigate: (page: Page) => void }) {
+  const activeIndex = navigation.findIndex(({ id }) => id === page);
+  return <nav className="workspace-nav" aria-label="工作台">
+    <span className="nav-indicator" aria-hidden="true" style={{ width: `${100 / navigation.length}%`, transform: `translateX(${activeIndex * 100}%)` }} />
+    {navigation.map(({ id, label, icon: Icon }) => (
+      <button key={id} type="button" data-testid={`nav-${id}`} className="nav-link" aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} onClick={() => onNavigate(id)}>
+        <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
+        <span>{label}</span>
+      </button>
+    ))}
+  </nav>;
+}
+
+/** 桌面主窗的窗口按钮，交由宿主执行窗口操作。 */
+function WindowControls() {
   const [maximized, setMaximized] = useState(false);
   const desktopWindow = getCurrentWindow();
   const maximizeLabel = maximized ? '还原' : '最大化';
@@ -111,23 +122,22 @@ function WindowChrome() {
     void desktopWindow[action]().catch((error: unknown) => console.error('Findo 窗口操作失败', error));
   }
 
-  return <div className="window-chrome">
-    <div className="window-drag-region" data-tauri-drag-region aria-hidden="true" />
-    <div className="window-actions" role="group" aria-label="窗口控制">
-      <button type="button" aria-label="最小化" title="最小化" onClick={() => applyWindowAction('minimize')}><Minus size={15} aria-hidden="true" /></button>
-      <button type="button" aria-label={maximizeLabel} title={maximizeLabel} onClick={() => applyWindowAction('toggleMaximize')}>
-        {maximized ? <SquaresExclude size={13} aria-hidden="true" /> : <Square size={13} aria-hidden="true" />}
-      </button>
-      <button type="button" className="window-close" aria-label="关闭" title="关闭" onClick={() => applyWindowAction('close')}><X size={16} aria-hidden="true" /></button>
-    </div>
+  return <div className="window-actions" role="group" aria-label="窗口控制">
+    <button type="button" aria-label="最小化" title="最小化" onClick={() => applyWindowAction('minimize')}><Minus size={15} aria-hidden="true" /></button>
+    <button type="button" aria-label={maximizeLabel} title={maximizeLabel} onClick={() => applyWindowAction('toggleMaximize')}>
+      {maximized ? <SquaresExclude size={13} aria-hidden="true" /> : <Square size={13} aria-hidden="true" />}
+    </button>
+    <button type="button" className="window-close" aria-label="关闭" title="关闭" onClick={() => applyWindowAction('close')}><X size={16} aria-hidden="true" /></button>
   </div>;
 }
 
-/** 侧栏提供随处可见的计时状态和回到今日页的入口。 */
-function SidebarTimer({ timer, sampledAt, onOpen }: { timer?: Timer; sampledAt?: number; onOpen: () => void }) {
+/** 在顶栏显示计时状态，点击回到今日页。 */
+function HeaderTimer({ timer, sampledAt, onOpen }: { timer?: Timer; sampledAt?: number; onOpen: () => void }) {
   const now = useHostNow(timer, sampledAt);
   const active = timer?.status === 'running' || timer?.status === 'waiting_confirmation';
-  return <button className="sidebar-timer" aria-label="查看当前计时" title="查看当前计时" onClick={onOpen}>
-    <span className="sidebar-timer-icon"><TimerReset size={18} /></span><span><small>{active ? '当前计时' : '计时状态'}</small><b>{active ? digital(now - (timer.startedAt ?? now)) : timer?.status === 'paused' ? '已暂停' : '未开始'}</b></span><ArrowUpRight size={15} />
+  return <button type="button" className="header-timer" aria-label="查看当前计时" title="查看当前计时" onClick={onOpen}>
+    <TimerReset size={16} aria-hidden="true" />
+    <b>{active ? digital(now - (timer.startedAt ?? now)) : timer?.status === 'paused' ? '已暂停' : '未开始'}</b>
+    <ArrowUpRight size={12} aria-hidden="true" />
   </button>;
 }

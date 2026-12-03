@@ -11,7 +11,7 @@ export const taskStatusLabels: Record<TaskStatus, string> = {
   not_started: '待开始', in_progress: '进行中', completed: '已完成', archived: '已归档',
 };
 
-/** 两张品牌素材独立布局，让窄侧栏也能保留图标和无障碍名称。 */
+/** 图标和字标独立布局，方便单独动效和窄窗显示。 */
 export function Brand() {
   return <div className="brand" role="img" aria-label="Findo">
     <img className="brand-icon" src={findoIcon} alt="" width="39" height="39" />

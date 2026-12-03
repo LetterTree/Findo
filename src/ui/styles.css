@@ -9,7 +9,6 @@
   --chrome: #f1edf3;
   --canvas: #f7f4f6;
   --surface: #fdfbfc;
-  --sidebar: #f3eff4;
   --ink: #292047;
   --muted: #655d73;
   --border: #e6dfe8;
@@ -38,33 +37,49 @@ input[type=checkbox] { accent-color: var(--accent); }
 svg { flex: none; vertical-align: middle; }
 [hidden] { display: none !important; }
 
-.workspace { display: grid; grid-template-columns: 194px minmax(0, 1fr); height: 100dvh; }
-.sidebar { display: flex; flex-direction: column; padding: 22px 14px 16px; background: linear-gradient(var(--chrome), var(--sidebar) 170px); border-right: 1px solid var(--border); }
+.workspace { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+.workspace-header { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 8px 0 16px; background: linear-gradient(var(--chrome), #f4f0f5); border-bottom: 1px solid var(--border); }
 .brand { display: flex; align-items: center; gap: 10px; width: fit-content; }
 .brand img { display: block; flex: none; }
-.sidebar-brand { padding-inline-start: 9px; margin-bottom: 24px; }
-.sidebar-brand[data-tauri-drag-region] { user-select: none; }
-.sidebar nav { display: grid; gap: 4px; }
-.nav-link { display: flex; align-items: center; gap: 10px; position: relative; height: 41px; border: 1px solid transparent; border-radius: 10px; padding: 0 11px; background: transparent; color: var(--muted); text-align: left; white-space: nowrap; }
-.nav-link:hover { background: #eae2f7; color: var(--accent-dark); }
-.nav-link.active { color: var(--accent-dark); background: var(--surface); border-color: #e5dcf3; box-shadow: var(--shadow); font-weight: 680; }
-.nav-link.active::after { content: ''; position: absolute; right: 12px; width: 5px; height: 13px; border-radius: 2px; transform: skewX(-13deg); background: var(--accent); }
-.sidebar-timer { display: flex; gap: 8px; align-items: center; text-align: left; margin-top: auto; padding: 8px; border: 1px solid #e5dcf3; border-radius: 11px; background: var(--surface); color: var(--muted); }
-.sidebar-timer:hover { border-color: #cdbfeb; color: var(--accent-dark); }
-.sidebar-timer > span:nth-child(2) { display: grid; gap: 3px; flex: 1; }
-.sidebar-timer small { font-size: 11px; }
-.sidebar-timer b { font-size: 13px; color: var(--ink); font-variant-numeric: tabular-nums; }
-.sidebar-timer-icon { display: grid; place-items: center; width: 31px; height: 31px; border-radius: 8px; color: var(--accent); background: var(--accent-soft); }
-.workspace-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.window-chrome { display: flex; height: 33px; flex: none; padding: 3px 5px 0 0; }
-.window-drag-region { flex: 1; min-width: 0; user-select: none; }
+.header-brand { flex: none; padding: 4px; margin-inline-end: 8px; user-select: none; }
+.header-brand .brand { gap: 8px; }
+.header-brand .brand-icon { width: 34px; height: 34px; }
+.header-brand .brand-wordmark { width: 66px; height: auto; }
+.workspace-nav { display: grid; position: relative; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 472px; min-width: 0; border-radius: 12px; background: #eae4ef; }
+.nav-indicator { position: absolute; inset: 0 auto 0 0; pointer-events: none; transition: transform 190ms cubic-bezier(.2, .75, .25, 1); }
+/* 让白框沿等宽格子连续滑动，留边与白框一起移动。 */
+.nav-indicator::before { content: ''; position: absolute; inset: 3px 2px; border: 1px solid #e4ddec; border-radius: 10px; background: #fff; box-shadow: 0 1px 3px #29204714; }
+.nav-link { display: flex; align-items: center; justify-content: center; gap: 6px; position: relative; height: 38px; border: 0; border-radius: 11px; padding: 0; background: transparent; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.nav-link:hover, .nav-link[aria-current=page] { color: var(--accent-dark); }
+.nav-link[aria-current=page] { font-weight: 700; }
+.nav-link:focus-visible { outline-offset: -3px; }
+.header-timer { display: flex; flex: none; gap: 6px; align-items: center; margin-inline-start: auto; height: 34px; padding: 0 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--accent); white-space: nowrap; }
+.header-timer:hover { border-color: #cdbfeb; }
+.header-timer b { font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.window-drag-region { flex: 1; align-self: stretch; min-width: 24px; user-select: none; }
 .window-actions { display: flex; align-items: stretch; }
-.window-actions button { display: grid; place-items: center; width: 42px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
+.window-actions button { display: grid; place-items: center; width: 35px; height: 34px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); }
 .window-actions button:focus-visible { outline-offset: -3px; }
 .window-actions button:hover { color: var(--ink); background: var(--accent-soft); }
 .window-actions .window-close:hover { color: white; background: #ae2c43; }
-.workspace-scroll { flex: 1; min-height: 0; overflow: auto; }
-.page-body { width: min(100%, 1420px); margin: 0 auto; padding: 14px clamp(20px, 3vw, 38px) 35px; }
+.workspace-scroll { min-width: 0; overflow: auto; }
+.page-body { width: min(100%, 1420px); margin: 0 auto; padding: 14px clamp(20px, 3vw, 38px) 35px; animation: workspace-page-in 130ms ease-out; }
+/* 新页面立即接管交互，只用很浅的淡入缓和内容变化。 */
+@keyframes workspace-page-in { from { opacity: .84; } to { opacity: 1; } }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  /* 旋转中心对准狗牌挂孔，从字标上悬停也能带动狗牌。 */
+  .header-brand:hover .brand-icon { transform-origin: 31.25% 31.25%; animation: workspace-tag-swing 460ms ease-in-out; }
+}
+@keyframes workspace-tag-swing {
+  0%, 100% { transform: rotate(0); }
+  28% { transform: rotate(14deg); }
+  56% { transform: rotate(-7deg); }
+  80% { transform: rotate(3deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-indicator { transition: none; }
+  .page-body { animation: none; }
+}
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-bottom: 20px; }
 .page-heading h1 { font-size: 28px; line-height: 1.23; font-weight: 780; letter-spacing: -.025em; }
 .page-heading p { margin-top: 6px; color: var(--muted); line-height: 1.5; }
@@ -222,24 +237,29 @@ button.rank-row:hover { background: #f8f4fd; }
 .spacer-actions { margin-right: auto; display: flex; gap: 4px; }
 
 @media (max-width: 980px) {
-  .workspace { grid-template-columns: 168px minmax(0, 1fr); }
-  .sidebar { padding-inline: 12px; }
   .metric-card { padding: 10px; gap: 7px; }
   .metric-icon { width: 34px; height: 34px; }
   .metric-card strong { font-size: 14px; }
 }
+@media (max-width: 880px) {
+  .workspace-header { gap: 7px; padding-inline: 10px 6px; }
+  .header-brand { margin-inline-end: 2px; }
+  .header-brand .brand-icon { width: 30px; height: 30px; }
+  .header-brand .brand-wordmark { width: 59px; }
+  .workspace-nav { width: 365px; }
+  .nav-link { gap: 4px; font-size: 12px; }
+  .header-timer > svg:last-child { display: none; }
+  .window-actions button { width: 31px; }
+}
 @media (max-width: 770px) {
-  .workspace { grid-template-columns: 64px minmax(0, 1fr); }
-  .sidebar { padding: 19px 8px 13px; }
-  .sidebar-brand { display: grid; justify-items: center; padding: 0; margin-bottom: 21px; }
-  .sidebar .brand .brand-wordmark, .nav-link span, .sidebar-timer > span:nth-child(2), .sidebar-timer > svg { display: none; }
-  .nav-link { justify-content: center; padding: 0; }
-  .nav-link.active::after { width: 3px; right: 4px; }
-  .sidebar-timer { justify-content: center; padding: 4px; }
   .page-body { padding-inline: 14px; }
   .metric-grid { gap: 7px; }
   .today-columns { gap: 8px; }
   .metric-card h2 { font-size: 11px; }
+}
+@media (max-width: 620px) {
+  .header-brand .brand-wordmark, .nav-link span { display: none; }
+  .workspace-nav { width: 198px; }
 }
 @media (max-width: 580px) {
   .page-heading { flex-wrap: wrap; }
