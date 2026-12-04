@@ -269,7 +269,10 @@ fn platform_setup(app: &mut App, startup_at: i64, is_test: bool) -> AppResult<()
         test_autostart: is_test.then(|| AtomicBool::new(true)),
     });
     let host = handle.state::<Host>();
-    host.with_db(|connection| timer::startup(connection, startup_at))?;
+    host.with_db(|connection| {
+        db::task_archive_expired(connection, startup_at)?;
+        timer::startup(connection, startup_at)
+    })?;
 
     let main = platform_window(handle, PLATFORM_MAIN)?;
     let confirmation = platform_window(handle, PLATFORM_CONFIRMATION)?;

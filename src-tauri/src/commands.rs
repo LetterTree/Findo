@@ -1,6 +1,6 @@
 //! Tauri 命令把窗口动作交给宿主，把业务动作交给所属模块。
 
-use crate::{db, platform, reports, timer, AppError, AppResult};
+use crate::{db, platform, reports, timer, transfer, AppError, AppResult};
 use platform::Host;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -103,7 +103,10 @@ pub(crate) fn platform_get_confirmation_mode(host: State<'_, Host>) -> AppResult
 /// 获取任务看板。
 #[tauri::command]
 pub(crate) fn task_list(host: State<'_, Host>) -> AppResult<Vec<db::Task>> {
-    host.with_db(|conn| db::task_list(conn))
+    host.with_db(|conn| {
+        db::task_archive_expired(conn, platform::now())?;
+        db::task_list(conn)
+    })
 }
 
 /// 查询确认窗可选的任务。
@@ -111,6 +114,7 @@ pub(crate) fn task_list(host: State<'_, Host>) -> AppResult<Vec<db::Task>> {
 pub(crate) fn task_list_selectable(host: State<'_, Host>, query: Option<String>) -> AppResult<Vec<db::Task>> {
     let query = query.unwrap_or_default().to_lowercase();
     host.with_db(|conn| {
+        db::task_archive_expired(conn, platform::now())?;
         let mut tasks = db::task_list(conn)?;
         tasks.retain(|task| task.status != db::TaskStatus::Archived && task.name.to_lowercase().contains(&query));
         Ok(tasks)
@@ -246,12 +250,11 @@ pub(crate) enum ExportResponse {
 
 /// 让用户选择导出位置，再以独立连接读取同一份数据快照。
 #[tauri::command]
-pub(crate) async fn export_time_entries(app: AppHandle, input: reports::ExportInput) -> AppResult<ExportResponse> {
+pub(crate) async fn export_time_entries(app: AppHandle, input: reports::StatisticsInput) -> AppResult<ExportResponse> {
     tauri::async_runtime::spawn_blocking(move || {
-        let extension = input.format.extension();
         let target = app.dialog().file()
-            .set_file_name(format!("Findo-时间流水.{extension}"))
-            .add_filter(extension.to_uppercase(), &[extension])
+            .set_file_name("Findo-时间流水.csv")
+            .add_filter("CSV", &["csv"])
             .blocking_save_file();
         let Some(FilePath::Path(path)) = target else {
             return Ok(ExportResponse::Cancelled { status: "cancelled" });
@@ -333,26 +336,57 @@ pub(crate) struct BackupResponse {
     file_name: Option<String>,
 }
 
-/// 备份当前 SQLite 快照到用户选择的独立文件。
+/// 在独立读连接中保存可完整恢复的 Findo 文件，避免长时间占用宿主锁。
 #[tauri::command]
-pub(crate) async fn backup_database(app: AppHandle) -> AppResult<BackupResponse> {
+pub(crate) async fn backup_findo(app: AppHandle) -> AppResult<BackupResponse> {
     tauri::async_runtime::spawn_blocking(move || {
-        let target = app.dialog().file()
-            .set_file_name("Findo-备份.sqlite3")
-            .add_filter("SQLite", &["sqlite3"])
-            .blocking_save_file();
-        let Some(FilePath::Path(path)) = target else {
-            return Ok(BackupResponse { status: "cancelled", file_name: None });
-        };
-        let host = app.state::<Host>();
-        if path.exists() {
-            return Err(AppError::new("BACKUP_EXISTS", "请选择一个新的备份文件名"));
-        }
-        let conn = db::open(host.database_path())?;
-        db::backup(&conn, &path)?;
+        let Some(FilePath::Path(path)) = app.dialog().file()
+            .set_file_name("Findo-完整备份.findo")
+            .add_filter("Findo 数据", &["findo"])
+            .blocking_save_file() else {
+                return Ok(BackupResponse { status: "cancelled", file_name: None });
+            };
+        let conn = db::open(app.state::<Host>().database_path())?;
+        transfer::export_backup(&conn, &path)?;
         Ok(BackupResponse { status: "saved", file_name: path.file_name().map(|name| name.to_string_lossy().into_owned()) })
     }).await.map_err(|error| {
-        eprintln!("FineDO 备份任务失败: {error}");
+        eprintln!("FineDO CSV 备份任务失败: {error}");
         AppError::new("BACKUP_ERROR", "备份未完成")
+    })?
+}
+
+/// 校验 Findo 文件并强制保存旧数据，备份成功才在同一宿主锁内替换业务数据。
+#[tauri::command]
+pub(crate) async fn import_data(app: AppHandle) -> AppResult<BackupResponse> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = app.state::<Host>();
+        if host.confirmation_entry_id()?.is_some() || host.with_db(|conn| timer::snapshot(conn, platform::now()))?.active_segment_id.is_some() {
+            return Err(AppError::new("IMPORT_BUSY", "请先暂停计时并关闭确认窗，再导入数据。"));
+        }
+        let cancelled = || BackupResponse { status: "cancelled", file_name: None };
+        let Some(FilePath::Path(source)) = app.dialog().file()
+            .add_filter("Findo 数据", &["findo"])
+            .blocking_pick_file() else { return Ok(cancelled()); };
+        let data = transfer::read_import(&source)?;
+        let Some(FilePath::Path(backup)) = app.dialog().file()
+            .set_file_name("Findo-导入前备份.findo")
+            .add_filter("Findo 数据", &["findo"])
+            .blocking_save_file() else { return Ok(cancelled()); };
+        if host.confirmation_entry_id()?.is_some() {
+            return Err(AppError::new("IMPORT_BUSY", "请关闭确认窗后重试。"));
+        }
+        host.with_db(|conn| {
+            let now = platform::now();
+            if timer::snapshot(conn, now)?.active_segment_id.is_some() {
+                return Err(AppError::new("IMPORT_BUSY", "计时已重新开始，请暂停后重试。"));
+            }
+            transfer::export_backup(conn, &backup)?;
+            transfer::replace_data(conn, data, now)
+        })?;
+        host.notify_timer_changed(&app);
+        Ok(BackupResponse { status: "saved", file_name: backup.file_name().map(|name| name.to_string_lossy().into_owned()) })
+    }).await.map_err(|error| {
+        eprintln!("FineDO 导入任务失败: {error}");
+        AppError::new("IMPORT_ERROR", "导入未完成")
     })?
 }

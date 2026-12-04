@@ -1,0 +1,62 @@
+syntax = "proto2";
+package findo.backup.v1;
+
+// Each record is standard protobuf length-delimited inside a single Zstd frame.
+message Record {
+  oneof item {
+    Tag tag = 1;
+    Task task = 2;
+    Entry entry = 3;
+    Allocation allocation = 4;
+    Draft draft = 5;
+    Counts end = 6;
+  }
+}
+message Tag {
+  required string id = 1;
+  required string name = 2;
+  required string color = 3;
+  optional int64 archived_at = 4;
+}
+message Task {
+  required string id = 1;
+  required string name = 2;
+  required string tag_id = 3;
+  required string status = 4;
+  optional string note = 5;
+  required int64 created_at = 6;
+  required int64 updated_at = 7;
+  optional int64 completed_at = 8;
+  optional int64 archived_at = 9;
+}
+message Entry {
+  required string id = 1;
+  required string source = 2;
+  required string mark_status = 3;
+  required int64 started_at = 4;
+  required int64 ended_at = 5;
+  required int64 rest_seconds = 6;
+  optional string rest_note = 7;
+  optional string note = 8;
+  required int64 created_at = 9;
+  required int64 updated_at = 10;
+}
+message Allocation {
+  required string time_entry_id = 1;
+  required string task_id = 2;
+  required int64 position = 3;
+  required int64 duration_seconds = 4;
+  optional string note = 5;
+}
+message Draft {
+  required string interval_id = 1;
+  required string payload_json = 2;
+  required int64 updated_at = 3;
+}
+message Counts {
+  required uint64 tags = 1;
+  required uint64 tasks = 2;
+  required uint64 entries = 3;
+  required uint64 allocations = 4;
+  required uint64 drafts = 5;
+}

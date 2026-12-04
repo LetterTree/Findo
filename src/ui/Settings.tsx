@@ -1,6 +1,6 @@
 // 本地设置页面，桌面设置提交后由宿主即时生效。
 import { useState } from 'react';
-import { Bell, Check, DatabaseBackup, Monitor, ShieldCheck, Tags } from 'lucide-react';
+import { Bell, Check, FileDown, FileUp, Monitor, ShieldCheck, Tags } from 'lucide-react';
 import { call } from '../application/client';
 import { InlineError, Modal, PageHeading, useAction, useResource } from './shared';
 import { TagModal } from './Tasks';
@@ -91,18 +91,32 @@ function PreferencesForm({ initial }: { initial: Preferences }) {
 /** 提供独立的标签管理和数据库备份操作。 */
 function DataSettings() {
   const [showTags, setShowTags] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [message, setMessage] = useState('');
   const action = useAction();
   return <section className="surface settings-panel data-settings">
     <header><span className="metric-icon mint"><ShieldCheck size={19} /></span><div><h2>本地数据</h2><p>任务、时间记录和设置保存在本机。</p></div></header>
     <div className="settings-row"><span><strong>任务标签</strong><small>添加、修改或归档标签。</small></span><button className="button" onClick={() => setShowTags(true)}><Tags size={16} />管理标签</button></div>
-    <div className="settings-row"><span><strong>备份</strong><small>将数据库副本保存到你选择的位置。</small></span><button className="button" disabled={action.busy} onClick={() => void action.run(async () => {
+    <div className="settings-row"><span><strong>完整数据备份</strong><small>保存全部任务、标签和历史记录，可再次导入。</small></span><button className="button" disabled={action.busy} onClick={() => void action.run(async () => {
       setMessage('');
-      const result = await call<{ status: 'saved' | 'cancelled'; fileName?: string }>('backup_database');
-      if (result.status === 'saved') setMessage(result.fileName ? `已保存 ${result.fileName}` : '备份已保存');
-    })}><DatabaseBackup size={16} />备份本地数据</button></div>
+      const result = await call<{ status: 'saved' | 'cancelled'; fileName?: string }>('backup_findo');
+      if (result.status === 'saved') setMessage(`已保存 ${result.fileName ?? '完整备份'}`);
+    })}><FileDown size={16} />导出 Findo 文件</button></div>
+    <div className="settings-row"><span><strong>恢复数据</strong><small>从 .findo 文件恢复任务与时间记录。</small></span><button type="button" className="button" disabled={action.busy} onClick={() => setShowImport(true)}><FileUp size={16} />导入数据</button></div>
     <InlineError text={action.error} />{message && <p className="success-note" role="status">{message}</p>}
     {showTags && <SettingsTagModal onClose={() => setShowTags(false)} />}
+    {showImport && <Modal title="导入数据" onClose={() => { if (!action.busy) setShowImport(false); }}><div className="dialog-form">
+      <p>导入将替换现有任务、标签和时间记录。请先暂停计时并关闭确认窗。</p>
+      <p>必须先将当前数据保存为 .findo 备份文件。取消保存或备份失败都会停止导入。</p>
+      <p className="muted">CSV 报表用于留存和阅读。恢复数据请选择 .findo 文件。</p>
+      <InlineError text={action.error} />
+      <footer className="dialog-actions"><button type="button" className="button" disabled={action.busy} onClick={() => setShowImport(false)}>取消</button><button type="button" className="button primary" disabled={action.busy} onClick={() => void action.run(async () => {
+        setMessage('');
+        const result = await call<{ status: 'saved' | 'cancelled'; fileName?: string }>('import_data');
+        setShowImport(false);
+        if (result.status === 'saved') setMessage(`导入完成，旧数据已备份至 ${result.fileName ?? 'Findo 文件'}`);
+      })}>选择文件并备份</button></footer>
+    </div></Modal>}
   </section>;
 }
 

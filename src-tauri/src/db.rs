@@ -2,10 +2,7 @@
 
 use std::{collections::HashSet, fs, path::Path, time::Duration};
 
-use rusqlite::{
-    backup::{Backup, StepResult},
-    params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior,
-};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -34,60 +31,6 @@ pub fn open(path: &Path) -> AppResult<Connection> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "FULL")?;
     Ok(conn)
-}
-
-/// 用 SQLite 的一致快照保存备份，调用方先核对目标与运行库是否为同一文件。
-pub fn backup(conn: &Connection, path: &Path) -> AppResult<()> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let temporary = tempfile::NamedTempFile::new_in(parent).map_err(backup_file_error)?;
-    backup_snapshot(conn, temporary.path())?;
-    // SQLite 关闭目标连接后同步完整副本，再将文件发布到用户选择的位置。
-    temporary.as_file().sync_all().map_err(backup_file_error)?;
-    temporary
-        .persist_noclobber(path)
-        .map_err(|error| backup_file_error(error.error))?;
-    #[cfg(unix)]
-    fs::File::open(parent)
-        .and_then(|directory| directory.sync_all())
-        .map_err(backup_file_error)?;
-    Ok(())
-}
-
-/// 在线复制包含已提交 WAL 内容的快照，使目标只需一个数据库文件。
-fn backup_snapshot(source: &Connection, destination: &Path) -> AppResult<()> {
-    let mut target = Connection::open(destination).map_err(backup_sqlite_error)?;
-    let copier = Backup::new(source, &mut target).map_err(backup_sqlite_error)?;
-    let result = copier.step(-1).map_err(backup_sqlite_error)?;
-    drop(copier);
-    if result != StepResult::Done {
-        return Err(db_error("BACKUP_FAILED", "数据库暂忙，请重试备份"));
-    }
-    target
-        .pragma_update(None, "journal_mode", "DELETE")
-        .map_err(backup_sqlite_error)?;
-    target
-        .close()
-        .map_err(|(_, error)| backup_sqlite_error(error))
-}
-
-/// 返回清晰的写入错误，保留已存在的备份。
-fn backup_file_error(error: std::io::Error) -> AppError {
-    eprintln!("FineDO 备份文件错误：{:?}", error.kind());
-    let message = if error.kind() == std::io::ErrorKind::AlreadyExists {
-        "同名文件已存在，请选择新文件名"
-    } else {
-        "无法保存备份，请检查保存位置后重试"
-    };
-    AppError::new("BACKUP_FAILED", message)
-}
-
-/// 将 SQLite 备份错误转换为不含文件路径的业务错误。
-fn backup_sqlite_error(error: rusqlite::Error) -> AppError {
-    eprintln!("FineDO SQLite 备份错误：{:?}", error.sqlite_error_code());
-    AppError::new("BACKUP_FAILED", "无法复制本地数据库，请重试")
 }
 
 /// 在迁移事务内检查数据库版本，失败时保留原库。
@@ -284,6 +227,17 @@ pub fn task_list(conn: &Connection) -> AppResult<Vec<Task>> {
         .query_map([], task_from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+/// 完成满十四天的任务自动归档，保留完成时间与所有流水。
+pub fn task_archive_expired(conn: &Connection, now: i64) -> AppResult<()> {
+    const ARCHIVE_AFTER_SECONDS: i64 = 14 * 24 * 60 * 60;
+    conn.execute(
+        "UPDATE tasks SET status = 'archived', archived_at = ?1, updated_at = ?1
+         WHERE status = 'completed' AND completed_at <= ?2",
+        params![now, now.saturating_sub(ARCHIVE_AFTER_SECONDS)],
+    )?;
+    Ok(())
 }
 
 /// 读取单条任务及其耗时视图。

@@ -7,7 +7,6 @@ use std::path::Path;
 use chrono::{DateTime, Datelike, Days, LocalResult, NaiveDate, SecondsFormat, TimeZone, Utc};
 use chrono_tz::{GapInfo, Tz};
 use rusqlite::{params, Connection, Row};
-use rust_xlsxwriter::{Format, Workbook, Worksheet};
 use serde::{Deserialize, Serialize};
 
 use crate::{AppError, AppResult};
@@ -63,33 +62,6 @@ pub struct StatisticsInput {
     range: ReportRange,
     time_zone: String,
     source: Option<EntrySource>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ExportFormat {
-    // 供 Excel 和文本工具读取的 UTF-8 CSV。
-    Csv,
-    // 带明细和摘要工作表的 Excel 文件。
-    Xlsx,
-}
-
-impl ExportFormat {
-    /// 提供给宿主保存对话框的文件扩展名。
-    pub fn extension(self) -> &'static str {
-        match self {
-            Self::Csv => "csv",
-            Self::Xlsx => "xlsx",
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportInput {
-    #[serde(flatten)]
-    report: StatisticsInput,
-    pub format: ExportFormat,
 }
 
 #[derive(Debug, Serialize)]
@@ -270,18 +242,11 @@ struct ProjectedRow<'entry> {
     slice_end: i64,
 }
 
-enum RestPolicy {
-    // 统计工作台扣除覆盖凌晨四点的休息。
-    ExcludeOvernight,
-    // 导出摘要对应完整明细。
-    IncludeAll,
-}
-
 /// 读取同一快照并计算总览、自然日趋势、任务和标签。
 pub fn statistics_query(conn: &Connection, input: StatisticsInput) -> AppResult<StatisticsResult> {
     let calendar = reports_calendar_build(&input)?;
     let snapshot = reports_snapshot_read(conn, &input, &calendar)?;
-    reports_statistics_build(&snapshot, calendar, RestPolicy::ExcludeOvernight)
+    reports_statistics_build(&snapshot, calendar)
 }
 
 /// 返回今日图的已确认区间和从今日汇总扣除的休息时长。
@@ -295,8 +260,7 @@ pub fn today_activity_query(
     let calendar = reports_calendar_build(&input)?;
     let day = &calendar.days[0];
     let source = input.source.as_ref().map(EntrySource::reports_source_value);
-    let entries = reports_entries_read(conn, day.start, day.end, source)
-        .map_err(reports_database_error)?;
+    let entries = reports_entries_read(conn, day.start, day.end, source)?;
     reports_today_periods(&entries, day, calendar.zone)
 }
 
@@ -369,11 +333,10 @@ fn reports_row_is_excluded_rest(row: &ProjectedRow<'_>, zone: Tz) -> AppResult<b
 /// 导出用户选定范围，写完临时文件后再替换目标。
 pub fn export_time_entries(
     conn: &Connection,
-    input: ExportInput,
+    input: StatisticsInput,
     path: &Path,
 ) -> AppResult<ExportResult> {
-    let calendar = reports_calendar_build(&input.report)?;
-    let snapshot = reports_snapshot_read(conn, &input.report, &calendar)?;
+    let calendar = reports_calendar_build(&input)?;
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -385,18 +348,8 @@ pub fn export_time_entries(
     let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
 
     // 同一目录写入并关闭完整内容后才替换目标，失败时由临时文件自动清理。
-    let (row_count, exported_seconds) = match input.format {
-        ExportFormat::Csv => {
-            reports_csv_write(temporary.as_file_mut(), &snapshot, &calendar, &timestamp)?
-        }
-        ExportFormat::Xlsx => reports_xlsx_write(
-            temporary.as_file_mut(),
-            &snapshot,
-            calendar,
-            &input.report,
-            &timestamp,
-        )?,
-    };
+    let (row_count, exported_seconds) =
+        reports_csv_write(temporary.as_file_mut(), conn, &input, &calendar, &timestamp)?;
     temporary
         .as_file()
         .sync_all()
@@ -488,7 +441,7 @@ fn reports_snapshot_read(
     let start = calendar.days[0].start;
     let end = calendar.days.last().expect("报告区间至少有一天").end;
     let source = input.source.as_ref().map(EntrySource::reports_source_value);
-    let result = (|| -> rusqlite::Result<Snapshot> {
+    let result = (|| -> AppResult<Snapshot> {
         let transaction = conn.unchecked_transaction()?;
         let entries = reports_entries_read(&transaction, start, end, source)?;
         let completed_task_count = transaction.query_row(
@@ -502,7 +455,7 @@ fn reports_snapshot_read(
             completed_task_count,
         })
     })();
-    result.map_err(reports_database_error)
+    result
 }
 
 /// 使用有序连接结果组装区间，保留没有任务分配的记录。
@@ -511,7 +464,23 @@ fn reports_entries_read(
     start: i64,
     end: i64,
     source: Option<&str>,
-) -> rusqlite::Result<Vec<TimeEntry>> {
+) -> AppResult<Vec<TimeEntry>> {
+    let mut entries = Vec::new();
+    reports_entries_visit(conn, start, end, source, |entry| {
+        entries.push(entry);
+        Ok(())
+    })?;
+    Ok(entries)
+}
+
+/// 逐个组装完整时段，导出时可直接消费，不积累全部明细。
+fn reports_entries_visit(
+    conn: &Connection,
+    start: i64,
+    end: i64,
+    source: Option<&str>,
+    mut visit: impl FnMut(TimeEntry) -> AppResult<()>,
+) -> AppResult<()> {
     let mut statement = conn.prepare(
         "SELECT e.id, e.source, e.mark_status, e.started_at, e.ended_at, e.rest_seconds, e.rest_note, e.note,
                 a.task_id, t.name, t.tag_id, g.name, t.status, a.duration_seconds, a.note
@@ -523,11 +492,14 @@ fn reports_entries_read(
           ORDER BY e.started_at, e.id, a.task_id COLLATE BINARY",
     )?;
     let mut rows = statement.query(params![start, end, source])?;
-    let mut entries: Vec<TimeEntry> = Vec::new();
+    let mut current: Option<TimeEntry> = None;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
-        if entries.last().is_none_or(|entry| entry.id != id) {
-            entries.push(TimeEntry {
+        if current.as_ref().is_none_or(|entry| entry.id != id) {
+            if let Some(entry) = current.take() {
+                visit(entry)?;
+            }
+            current = Some(TimeEntry {
                 id,
                 source: row.get(1)?,
                 mark_status: row.get(2)?,
@@ -540,10 +512,13 @@ fn reports_entries_read(
             });
         }
         if let Some(task) = reports_task_read(row)? {
-            entries.last_mut().expect("已组装当前记录").tasks.push(task);
+            current.as_mut().expect("已组装当前记录").tasks.push(task);
         }
     }
-    Ok(entries)
+    if let Some(entry) = current {
+        visit(entry)?;
+    }
+    Ok(())
 }
 
 /// 解码一项任务分配，空连接行表示记录完全没有任务。
@@ -702,7 +677,6 @@ fn reports_entry_rows_visit<'entry>(
 fn reports_statistics_build(
     snapshot: &Snapshot,
     calendar: Calendar,
-    rest_policy: RestPolicy,
 ) -> AppResult<StatisticsResult> {
     let mut totals = DurationTotals::default();
     let mut trend: Vec<_> = calendar
@@ -722,9 +696,7 @@ fn reports_statistics_build(
 
     reports_rows_visit(&snapshot.entries, &calendar.days, |row| {
         // 合计、分类和趋势都消费同一批数据，任务占比使用扣除后的合计。
-        if matches!(rest_policy, RestPolicy::ExcludeOvernight)
-            && reports_row_is_excluded_rest(&row, calendar.zone)?
-        {
+        if reports_row_is_excluded_rest(&row, calendar.zone)? {
             return Ok(());
         }
         totals.reports_duration_add(&row.category, row.seconds);
@@ -886,7 +858,8 @@ fn reports_local_timestamp(zone: Tz, timestamp: i64) -> AppResult<String> {
 /// 流式写入 CSV，包含 BOM 及便于 Windows Excel 读取的换行格式。
 fn reports_csv_write(
     file: &mut std::fs::File,
-    snapshot: &Snapshot,
+    conn: &Connection,
+    input: &StatisticsInput,
     calendar: &Calendar,
     generated_at: &str,
 ) -> AppResult<(usize, i64)> {
@@ -899,16 +872,26 @@ fn reports_csv_write(
         .write_record(reports_detail_headers())
         .map_err(reports_export_error)?;
     let (mut row_count, mut seconds) = (0, 0);
-    reports_rows_visit(&snapshot.entries, &calendar.days, |row| {
-        seconds += row.seconds;
-        let mut cells = reports_detail_cells(row, calendar.zone, generated_at)?;
-        // CSV 会被表格软件推断类型，转义所有可能作为公式解析的文本字段。
-        for column in [0, 13, 14, 15, 16, 20, 21] {
-            reports_csv_text_escape(&mut cells[column]);
+    let start = calendar.days[0].start;
+    let end = calendar.days.last().expect("报告区间至少有一天").end;
+    let source = input.source.as_ref().map(EntrySource::reports_source_value);
+    let mut previous_end = None;
+    reports_entries_visit(conn, start, end, source, |entry| {
+        if previous_end.is_some_and(|end| entry.start < end) {
+            return Err(reports_integrity_error("正式时间记录出现重叠"));
         }
-        writer.write_record(cells).map_err(reports_export_error)?;
-        row_count += 1;
-        Ok(())
+        previous_end = Some(entry.end);
+        reports_rows_visit(std::slice::from_ref(&entry), &calendar.days, |row| {
+            seconds += row.seconds;
+            let mut cells = reports_detail_cells(row, calendar.zone, generated_at)?;
+            // CSV 会被表格软件推断类型，转义所有可能作为公式解析的文本字段。
+            for column in [0, 13, 14, 15, 16, 20, 21] {
+                reports_csv_text_escape(&mut cells[column]);
+            }
+            writer.write_record(cells).map_err(reports_export_error)?;
+            row_count += 1;
+            Ok(())
+        })
     })?;
     writer.flush().map_err(reports_export_error)?;
     Ok((row_count, seconds))
@@ -921,178 +904,6 @@ fn reports_csv_text_escape(text: &mut String) {
     if trimmed.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']) {
         text.insert(0, '\'');
     }
-}
-
-/// 写入 XLSX 明细与摘要，同一快照内再次聚合用于摘要。
-fn reports_xlsx_write(
-    file: &mut std::fs::File,
-    snapshot: &Snapshot,
-    calendar: Calendar,
-    input: &StatisticsInput,
-    generated_at: &str,
-) -> AppResult<(usize, i64)> {
-    let mut workbook = Workbook::new();
-    let percentage = Format::new().set_num_format("0.00%");
-    let sheet = workbook
-        .add_worksheet()
-        .set_name("明细")
-        .map_err(reports_export_error)?;
-    sheet.set_freeze_panes(1, 0).map_err(reports_export_error)?;
-    for (column, title) in reports_detail_headers().enumerate() {
-        sheet
-            .write_string(0, column as u16, title)
-            .map_err(reports_export_error)?;
-    }
-    let mut row_count = 0_u32;
-    reports_rows_visit(&snapshot.entries, &calendar.days, |row| {
-        row_count += 1;
-        let cells = reports_detail_cells(row, calendar.zone, generated_at)?;
-        reports_xlsx_detail_write(sheet, row_count, cells, &percentage)
-    })?;
-    sheet
-        .autofilter(0, 0, row_count, 21)
-        .map_err(reports_export_error)?;
-    let summary = reports_statistics_build(snapshot, calendar, RestPolicy::IncludeAll)?;
-    let sheet = workbook
-        .add_worksheet()
-        .set_name("摘要")
-        .map_err(reports_export_error)?;
-    reports_xlsx_summary_write(sheet, &summary, input, generated_at)?;
-    workbook
-        .save_to_writer(file)
-        .map_err(reports_export_error)?;
-    Ok((row_count as usize, summary.totals.total_seconds))
-}
-
-/// 写入明细行，始终明确设置文本和数值单元格类型。
-fn reports_xlsx_detail_write(
-    sheet: &mut Worksheet,
-    row: u32,
-    cells: [String; 22],
-    percentage: &Format,
-) -> AppResult<()> {
-    for (column, value) in cells.iter().enumerate() {
-        let column = column as u16;
-        let result = match column {
-            9 | 12 | 18 => sheet.write_number(row, column, reports_xlsx_number(value)?),
-            19 => {
-                sheet.write_number_with_format(row, column, reports_xlsx_number(value)?, percentage)
-            }
-            _ => sheet.write_string(row, column, value.as_str()),
-        };
-        result.map_err(reports_export_error)?;
-    }
-    Ok(())
-}
-
-/// 解析共用明细中的数字，保持 XLSX 列的数值类型。
-fn reports_xlsx_number(value: &str) -> AppResult<f64> {
-    value
-        .parse()
-        .map_err(|_| reports_integrity_error("导出秒数或比例无效"))
-}
-
-/// 写入报表条件、各类时长与任务、标签汇总。
-fn reports_xlsx_summary_write(
-    sheet: &mut Worksheet,
-    summary: &StatisticsResult,
-    input: &StatisticsInput,
-    generated_at: &str,
-) -> AppResult<()> {
-    let source = input
-        .source
-        .as_ref()
-        .map(EntrySource::reports_source_value)
-        .unwrap_or("全部");
-    let metadata = [
-        ("起始日期", summary.range.start_date.to_string()),
-        (
-            "结束日期（不含）",
-            summary.range.end_date_exclusive.to_string(),
-        ),
-        ("时区", summary.range.time_zone.clone()),
-        ("来源", source.to_owned()),
-        ("生成时间", generated_at.to_owned()),
-    ];
-    let totals = [
-        ("总记录时长（秒）", summary.totals.total_seconds),
-        ("工作时长（秒）", summary.totals.work_seconds),
-        ("休息时长（秒）", summary.totals.rest_seconds),
-        ("未分配（秒）", summary.totals.unallocated_seconds),
-    ];
-    for (index, (name, value)) in metadata.into_iter().enumerate() {
-        sheet
-            .write_string(index as u32, 0, name)
-            .map_err(reports_export_error)?;
-        sheet
-            .write_string(index as u32, 1, value)
-            .map_err(reports_export_error)?;
-    }
-    let mut row = 5;
-    for (name, seconds) in totals {
-        reports_xlsx_summary_number_write(sheet, row, name, seconds)?;
-        row += 1;
-    }
-    for (title, items) in [
-        (
-            "任务",
-            summary
-                .by_task
-                .iter()
-                .map(|task| (task.task_name.as_str(), task.seconds))
-                .collect::<Vec<_>>(),
-        ),
-        (
-            "标签",
-            summary
-                .by_tag
-                .iter()
-                .map(|tag| (tag.tag_name.as_str(), tag.seconds))
-                .collect(),
-        ),
-    ] {
-        row += 1;
-        sheet
-            .write_string(row, 0, title)
-            .map_err(reports_export_error)?;
-        sheet
-            .write_string(row, 1, "时长（秒）")
-            .map_err(reports_export_error)?;
-        row += 1;
-        for (name, seconds) in items {
-            reports_xlsx_summary_number_write(sheet, row, name, seconds)?;
-            row += 1;
-        }
-    }
-    sheet
-        .set_column_width(0, 23)
-        .map_err(reports_export_error)?;
-    sheet
-        .set_column_width(1, 29)
-        .map_err(reports_export_error)?;
-    Ok(())
-}
-
-/// 写入一条带秒数的摘要数据。
-fn reports_xlsx_summary_number_write(
-    sheet: &mut Worksheet,
-    row: u32,
-    name: &str,
-    seconds: i64,
-) -> AppResult<()> {
-    sheet
-        .write_string(row, 0, name)
-        .map_err(reports_export_error)?;
-    sheet
-        .write_number(row, 1, seconds as f64)
-        .map_err(reports_export_error)?;
-    Ok(())
-}
-
-/// 记录 SQLite 错误，并为界面返回可理解的提示。
-fn reports_database_error(error: rusqlite::Error) -> AppError {
-    eprintln!("[报表] 数据库查询失败：{error}");
-    AppError::new("db_error", "读取统计数据失败，请重试。")
 }
 
 /// 记录时长或数据引用异常，拒绝生成部分结果。

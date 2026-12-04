@@ -24,7 +24,6 @@ export function Reports({ onTimeline }: { onTimeline: (id: string) => void }) {
   const [period, setPeriod] = useState<Period>('week');
   const [anchor, setAnchor] = useState(dateKey());
   const [chart, setChart] = useState<ChartView>('category');
-  const [format, setFormat] = useState<'csv' | 'xlsx'>('csv');
   const [message, setMessage] = useState('');
   const input = reportInput(period, anchor);
   const report = useResource(() => call<Statistics>('statistics_query', { input }), `${period}:${anchor}`);
@@ -40,11 +39,11 @@ export function Reports({ onTimeline }: { onTimeline: (id: string) => void }) {
   /** 通过宿主保存报表文件。 */
   async function exportReport() {
     setMessage('');
-    const result = await call<{ status: 'saved' | 'cancelled'; fileName?: string }>('export_time_entries', { input: { ...input, format } });
-    if (result.status === 'saved') setMessage(`已导出 ${result.fileName ?? (format === 'csv' ? 'CSV' : 'Excel')}`);
+    const result = await call<{ status: 'saved' | 'cancelled'; fileName?: string }>('export_time_entries', { input });
+    if (result.status === 'saved') setMessage(`已导出 ${result.fileName ?? 'CSV'}`);
   }
   return <>
-    <PageHeading title="时间统计" description="按日、周或月查看用时。覆盖凌晨 04:00 的记录只扣除休息。" action={<div className="button-group"><select aria-label="导出格式" value={format} onChange={(event) => setFormat(event.target.value as 'csv' | 'xlsx')}><option value="csv">CSV</option><option value="xlsx">Excel</option></select><button className="button" onClick={() => void action.run(exportReport)} disabled={action.busy}><Download size={16} />导出</button></div>} />
+    <PageHeading title="时间统计" description="按日、周或月查看用时。覆盖凌晨 04:00 的记录只扣除休息。" action={<button className="button" onClick={() => void action.run(exportReport)} disabled={action.busy}><Download size={16} />导出 CSV</button>} />
     <div className="filter-bar report-filter"><div className="segmented">{periods.map(({ id, name }) => <button key={id} className={period === id ? 'active' : ''} aria-pressed={period === id} onClick={() => setPeriod(id)}>{name}</button>)}</div><div className="date-control"><button className="icon-button" aria-label="上一个周期" onClick={() => shift(-1)}><ChevronLeft size={18} /></button><input type="date" aria-label="选择统计日期" value={anchor} onChange={(event) => { if (event.target.value) setAnchor(event.target.value); }} /><button className="icon-button" aria-label="下一个周期" onClick={() => shift(1)}><ChevronRight size={18} /></button></div><button className="button small" onClick={() => setAnchor(dateKey())}>今天</button></div>
     <InlineError text={report.error || action.error} />{message && <p className="success-note" role="status">{message}</p>}
     <div className="metric-grid report-metrics">{[

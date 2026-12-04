@@ -205,24 +205,21 @@ fn reports_today_activity_excludes_matching_rest_from_both_days() {
         }
     }
 
-    let mut request = json!({"range":{"period":"month","anchorDate":"2026-11-30"}, "timeZone":"Asia/Hong_Kong"});
+    let request = json!({"range":{"period":"month","anchorDate":"2026-11-30"}, "timeZone":"Asia/Hong_Kong"});
     let input = serde_json::from_value(request.clone()).expect("解析月统计条件");
     let report = serde_json::to_value(reports::statistics_query(&connection, input).unwrap()).unwrap();
     assert_eq!(report["totals"], json!({"totalSeconds":7200, "workSeconds":3600, "restSeconds":0, "unallocatedSeconds":3600}));
     assert_eq!(report["byTask"][0]["seconds"], 3600);
     assert_eq!(report["byTag"][0]["seconds"], 3600);
 
-    // 两种导出均包含同一笔跨日记录的全部分类时长。
+    // CSV 导出包含同一笔跨日记录的全部分类时长。
     let directory = tempfile::tempdir().expect("创建隔离导出目录");
-    for format in ["csv", "xlsx"] {
-        request["format"] = json!(format);
-        let input = serde_json::from_value(request.clone()).expect("解析导出条件");
-        let path = directory.path().join(format!("finedo.{format}"));
-        let export = reports::export_time_entries(&connection, input, &path).expect("完成导出");
-        let metadata = serde_json::to_value(export).unwrap();
-        assert_eq!(metadata["exportedSeconds"], 21600);
-        assert_eq!(metadata["rowCount"], 6);
-    }
+    let input = serde_json::from_value(request).expect("解析导出条件");
+    let path = directory.path().join("finedo.csv");
+    let export = reports::export_time_entries(&connection, input, &path).expect("完成导出");
+    let metadata = serde_json::to_value(export).unwrap();
+    assert_eq!(metadata["exportedSeconds"], 21600);
+    assert_eq!(metadata["rowCount"], 6);
 }
 
 /// 夏令时开始日使用本地 04:00，边界两侧的短休息各自判定。
@@ -250,22 +247,17 @@ fn reports_today_activity_uses_local_four_on_dst_date() {
     assert_eq!(report["trend"][0]["totalSeconds"], 1800);
 }
 
-/// RP-02 导出 CSV 对账统一分类及原始标记状态，并验证 XLSX 容器生成。
+/// RP-02 导出 CSV 对账统一分类及原始标记状态。
 #[test]
 fn reports_export_preserves_category_totals_and_rest_note() {
     let connection = report_test_open_sample();
     let directory = tempfile::tempdir().expect("创建隔离导出目录");
     let csv_path = directory.path().join("finedo.csv");
-    let xlsx_path = directory.path().join("finedo.xlsx");
-    for (format, path) in [("csv", &csv_path), ("xlsx", &xlsx_path)] {
-        let mut request = report_test_range();
-        request["format"] = json!(format);
-        let input = serde_json::from_value(request).expect("解析导出条件");
-        let result = reports::export_time_entries(&connection, input, path).expect("导出指定格式");
-        let metadata = serde_json::to_value(result).expect("读取导出结果");
-        assert_eq!(metadata["exportedSeconds"], 5_400);
-        assert_eq!(metadata["rowCount"], 9);
-    }
+    let input = serde_json::from_value(report_test_range()).expect("解析导出条件");
+    let result = reports::export_time_entries(&connection, input, &csv_path).expect("导出 CSV");
+    let metadata = serde_json::to_value(result).expect("读取导出结果");
+    assert_eq!(metadata["exportedSeconds"], 5_400);
+    assert_eq!(metadata["rowCount"], 9);
 
     let csv_bytes = fs::read(&csv_path).expect("读取导出的 CSV");
     let data = csv_bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).expect("CSV 含 UTF-8 BOM");
@@ -295,11 +287,8 @@ fn reports_export_preserves_category_totals_and_rest_note() {
     assert_eq!(unallocated_by_status.get("confirmed"), Some(&480));
     assert_eq!(unallocated_by_status.get("undefined"), Some(&600));
     assert!(found_rest_note);
-    let xlsx_bytes = fs::read(xlsx_path).expect("读取导出的 XLSX");
-    assert!(xlsx_bytes.starts_with(b"PK\x03\x04"));
     if let Some(evidence_directory) = std::env::var_os("FINEDO_EXPORT_TEST_EVIDENCE") {
         let evidence_directory = Path::new(&evidence_directory);
         fs::write(evidence_directory.join("finedo.csv"), csv_bytes).expect("保存 CSV 测试证据");
-        fs::write(evidence_directory.join("finedo.xlsx"), xlsx_bytes).expect("保存 XLSX 测试证据");
     }
 }

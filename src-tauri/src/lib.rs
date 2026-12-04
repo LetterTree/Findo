@@ -6,6 +6,7 @@ use std::fmt;
 pub mod db;
 pub mod reports;
 pub mod timer;
+pub mod transfer;
 
 #[cfg(feature = "desktop")]
 mod commands;
@@ -63,6 +64,6 @@ pub fn run() {
         tag_list, tag_create, tag_update, tag_archive,
         time_entry_list, time_entry_get, time_entry_create_manual, time_entry_update,
         time_entry_split, time_entry_delete, statistics_query, today_activity_query, export_time_entries,
-        settings_get, settings_update, complete_onboarding, backup_database,
+        settings_get, settings_update, complete_onboarding, backup_findo, import_data,
     ]);
 }

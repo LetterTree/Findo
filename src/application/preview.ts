@@ -72,6 +72,8 @@ function saveEntry(record: Entry, edits: Edits) {
   });
   for (const allocation of record.allocations) {
     const task = tasks.find((item) => item.id === allocation.taskId);
+    // 演示确认后也将最近使用时刻更新到本次流水的结束时间。
+    if (task) task.latestEntryAt = Math.max(task.latestEntryAt ?? record.endedAt, record.endedAt);
     if (task?.status === 'not_started') task.status = 'in_progress';
   }
   for (const change of edits.taskTags ?? []) {
@@ -240,7 +242,7 @@ export async function previewCall<T>(command: string, parameters: Record<string,
     case 'settings_get': return { ...settings } as T;
     case 'settings_update': result = Object.assign(settings, input); break;
     case 'complete_onboarding': result = Object.assign(settings, input, { onboardingRequired: false }); break;
-    case 'backup_database': return { status: 'cancelled' } as T;
+    case 'backup_findo': case 'import_data': return { status: 'cancelled' } as T;
     case 'statistics_query': return previewReport(input?.range?.anchorDate ?? previewDateKey(new Date()), input?.range?.period) as T;
     case 'today_activity_query': return previewActivity(input.range!.anchorDate) as T;
     case 'export_time_entries': return { status: 'cancelled' } as T;

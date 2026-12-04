@@ -1,6 +1,6 @@
 //! 验证生产迁移、托盘驻留偏好和仍含 WAL 提交的在线备份。
 
-use finedo::{db, timer};
+use finedo::{db, timer, transfer};
 use rusqlite::Connection;
 use serde_json::json;
 
@@ -100,16 +100,16 @@ fn storage_keeps_tray_residency_choice_across_reopened_database() {
     assert_eq!(settings.reminder_interval_minutes, 15);
 }
 
-/// DB-08 在线备份包含仅存在 WAL 的提交，备份文件本身可异地打开。
+/// DB-08 Findo 备份包含仍在 WAL 的提交，并且可恢复到独立数据库。
 #[test]
-fn storage_backup_includes_committed_wal_and_opens_as_standalone_copy() {
+fn storage_backup_includes_committed_wal_and_restores_as_standalone_copy() {
     let directory = tempfile::tempdir().unwrap();
     let source_dir = directory.path().join("source");
     let backup_dir = directory.path().join("backup");
     std::fs::create_dir(&source_dir).unwrap();
     std::fs::create_dir(&backup_dir).unwrap();
     let source_path = source_dir.join("finedo.sqlite3");
-    let backup_path = backup_dir.join("manual.sqlite3");
+    let backup_path = backup_dir.join("manual.findo");
     let mut database = db::open(&source_path).unwrap();
     database
         .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint = 0;")
@@ -135,8 +135,10 @@ fn storage_backup_includes_committed_wal_and_opens_as_standalone_copy() {
         .len();
     assert!(wal_size > 32);
 
-    db::backup(&database, &backup_path).expect("在线备份仍打开的数据库");
-    let backup = db::open(&backup_path).expect("重开独立备份文件");
+    transfer::export_backup(&database, &backup_path).expect("在线导出仍打开的数据库");
+    let data = transfer::read_import(&backup_path).expect("读取 Findo 文件");
+    let mut backup = db::open(&backup_dir.join("restored.sqlite3")).expect("创建独立恢复库");
+    transfer::replace_data(&mut backup, data, STARTED_AT + 90).expect("恢复业务数据");
     let integrity: String = backup
         .pragma_query_value(None, "integrity_check", |row| row.get(0))
         .unwrap();

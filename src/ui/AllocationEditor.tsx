@@ -8,6 +8,7 @@ import type { Edits, EntryDetail, Segment, Tag, Task, TaskRef } from './types';
 export const emptyEdits: Edits = { newTasks: [], segments: [], boundariesSeconds: [], completeTasks: [] };
 const fallbackTagColor = '#8269d4';
 const segmentColors = ['#8b6bdf', '#4b9a92', '#cd8c56', '#778ecc', '#cc719b', '#968b54'];
+const recentTaskLimit = 8;
 
 /** 为任务引用生成列表与完成状态共用的标识。 */
 function taskKey(task: TaskRef): string {
@@ -72,8 +73,11 @@ export function AllocationEditor({ edits, totalSeconds, tasks, tags, onChange, d
   const issue = allocationIssue(totalSeconds, edits.segments.length, edits.boundariesSeconds);
   const timelineSeconds = Math.max(totalSeconds, ...edits.boundariesSeconds, 0);
   const durations = segmentDurations(timelineSeconds, edits.boundariesSeconds);
-  const searchable = tasks.filter((task) => task.status !== 'archived' && task.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const options = searchable.slice(0, query.trim() ? 12 : 5);
+  // 最近确认用过的任务优先，未使用的任务沿用看板原有顺序。
+  const searchText = query.trim().toLocaleLowerCase();
+  const options = tasks.filter((task) => task.status !== 'archived' && task.name.toLocaleLowerCase().includes(searchText))
+    .sort((left, right) => (right.latestEntryAt ?? Number.MIN_SAFE_INTEGER) - (left.latestEntryAt ?? Number.MIN_SAFE_INTEGER))
+    .slice(0, recentTaskLimit);
 
   /** 更新草稿，并给结构编辑和拖动保留一步撤销。 */
   function apply(next: Edits, canUndo = false) {

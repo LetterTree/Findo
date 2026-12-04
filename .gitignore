@@ -11,5 +11,6 @@ tmp_tests/
 .env
 .env.local
 !/AGENTS.md
+!/doc/1204_Findo_文件协议.md
 !/doc/screenshots/
 !/doc/screenshots/*.png
