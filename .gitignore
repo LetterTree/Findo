@@ -10,5 +10,6 @@ tmp_tests/
 *.sqlite3-*
 .env
 .env.local
+!/AGENTS.md
 !/doc/screenshots/
 !/doc/screenshots/*.png

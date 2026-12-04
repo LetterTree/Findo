@@ -37,6 +37,17 @@ input[type=checkbox] { accent-color: var(--accent); }
 svg { flex: none; vertical-align: middle; }
 [hidden] { display: none !important; }
 
+/* 固定滑块尺寸，滚动时只改变颜色，页面内容不会随着显隐移动。 */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar, ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background-color: transparent; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-thumb { border-radius: 8px; background-color: transparent; }
+[data-scroll-active]::-webkit-scrollbar-thumb { background-color: #7165829c; }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  [data-scroll-active] { scrollbar-color: #7165829c transparent; }
+}
+
 .workspace { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
 .workspace-header { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 8px 0 16px; background: linear-gradient(var(--chrome), #f4f0f5); border-bottom: 1px solid var(--border); }
 .brand { display: flex; align-items: center; gap: 10px; width: fit-content; }
@@ -63,7 +74,7 @@ svg { flex: none; vertical-align: middle; }
 .window-actions button:hover { color: var(--ink); background: var(--accent-soft); }
 .window-actions .window-close:hover { color: white; background: #ae2c43; }
 .workspace-scroll { min-width: 0; overflow: auto; }
-.page-body { width: min(100%, 1420px); margin: 0 auto; padding: 14px clamp(20px, 3vw, 38px) 35px; animation: workspace-page-in 130ms ease-out; }
+.page-body { width: min(100%, 1420px); margin: 0 auto; padding: 14px clamp(20px, 3vw, 38px) 35px; animation: workspace-page-in 200ms ease-out; }
 /* 新页面立即接管交互，只用很浅的淡入缓和内容变化。 */
 @keyframes workspace-page-in { from { opacity: .84; } to { opacity: 1; } }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {

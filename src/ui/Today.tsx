@@ -3,7 +3,8 @@ import { CheckCircle2, Clock3, Pause, Play } from 'lucide-react';
 import { call } from '../application/client';
 import { roundedMinutes } from '../domain/allocation';
 import { PeriodChart } from './PeriodChart';
-import { dateKey, digital, duration, Empty, InlineError, reportInput, SectionTitle, taskStatusLabels, useAction, useHostNow, useResource } from './shared';
+import { TodayTasks } from './TodayTasks';
+import { dateKey, digital, duration, Empty, InlineError, reportInput, SectionTitle, useAction, useHostNow, useResource } from './shared';
 import type { Statistics, Tag, Task, Timer, TodayActivity } from './types';
 
 interface TodayProps {
@@ -20,7 +21,6 @@ interface TodayProps {
 const taskColors = ['#6748c9', '#d49743', '#507cb8', '#b7669d', '#8172aa', '#a65470', '#867b38', '#547d94'];
 const restColor = '#4d9e89';
 const unallocatedColor = '#a39bb0';
-const openStatuses = ['in_progress', 'not_started'] as const;
 type ActivityPeriod = TodayActivity['periods'][number];
 type ActivityPart = ActivityPeriod['parts'][number];
 
@@ -49,7 +49,7 @@ export function Today({ timer, sampledAt, reminderIntervalMinutes, timerError, o
     <TimerPanel timer={timer} now={now} reminderIntervalMinutes={reminderIntervalMinutes} error={timerError} onChanged={onTimerChanged} />
     <ActivityChart periods={activity?.periods} colors={colors} error={overview.error} />
     <TimeBreakdown stats={stats} colors={colors} onReports={onReports} />
-    <OpenTasks tasks={taskData.value?.[0]} tags={taskData.value?.[1]} error={taskData.error} onTasks={onTasks} />
+    <TodayTasks tasks={taskData.value?.[0]} tags={taskData.value?.[1]} error={taskData.error} onTasks={onTasks} />
   </div>;
 }
 
@@ -87,37 +87,6 @@ function TimeBreakdown({ stats, colors, onReports }: {
       </div>)}</dl>
     </> : <Empty>{stats ? '今日暂无计入汇总的时间' : '正在读取今日汇总…'}</Empty>}
   </section>;
-}
-
-/** 按看板状态紧凑列出所有尚未完成的任务。 */
-function OpenTasks({ tasks, tags, error, onTasks }: { tasks?: Task[]; tags?: Tag[]; error: string; onTasks: () => void }) {
-  const tagsById = new Map(tags?.map((tag) => [tag.id, tag]));
-  return <section className="surface today-todo" aria-label="待办任务"><SectionTitle title="待办任务" action="任务看板" onAction={onTasks} />
-    <InlineError text={error} />
-    {tasks ? <div className="today-open-tasks">
-      {openStatuses.map((status) => {
-        const group = tasks.filter((task) => task.status === status);
-        const label = taskStatusLabels[status];
-        return <div className={`today-task-column ${status}`} key={status}>
-          <h3><i className={`status-dot ${status}`} aria-hidden="true" />{label}<small>{group.length}</small></h3>
-          {group.length > 0
-            ? <ul aria-label={label}>{group.map((task) => <OpenTaskCard key={task.id} task={task} tag={tagsById.get(task.tagId)} />)}</ul>
-            : <p className="today-task-empty">暂无任务</p>}
-        </div>;
-      })}
-    </div> : !error && <Empty>正在读取任务…</Empty>}
-  </section>;
-}
-
-/** 在只读待办小卡上保留任务名称、标签和累计用时。 */
-function OpenTaskCard({ task, tag }: { task: Task; tag?: Tag }) {
-  return <li className="today-task-card" style={{ '--task-color': tag?.color } as React.CSSProperties}>
-    <strong>{task.name}</strong>
-    <div className="today-task-meta">
-      <span className="today-task-tag"><i className="color-dot" style={{ background: tag?.color }} aria-hidden="true" />{tag?.name ?? '未分类'}</span>
-      {task.totalSeconds > 0 && <span className="today-task-time" title="累计用时"><Clock3 size={11} aria-hidden="true" />{duration(task.totalSeconds)}</span>}
-    </div>
-  </li>;
 }
 
 /** 显示按当前区间计算的提醒余量，以及暂停、继续、确认入口。 */
