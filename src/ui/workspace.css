@@ -158,27 +158,32 @@
   .today-task-preview-body .today-task-column ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-.board { display: grid; grid-template-columns: repeat(var(--column-count), minmax(0, 1fr)); gap: 13px; align-items: start; }
-.board-column { min-height: 220px; padding: 11px; border-radius: var(--radius); }
-.board-column > header { display: flex; align-items: center; gap: 7px; padding: 3px 3px 11px; }
+.board { display: grid; grid-template-columns: repeat(var(--column-count), minmax(0, 1fr)); gap: 8px; align-items: start; }
+/* 状态分组按任务量跨列，组内卡片紧凑排列。 */
+.board-column { min-width: 0; grid-column: span var(--group-columns); padding: 7px; border-radius: 10px; }
+.board-column > header { display: flex; align-items: center; gap: 6px; padding: 2px 2px 8px; }
 .board-column > header h2 { color: var(--ink); font-size: 14px; }
 .board-column > header small { padding: 3px 6px; border-radius: 6px; }
 .board-column[data-status='completed'] { background: color-mix(in srgb, #e5f2eb 30%, var(--surface)); }
 .board-column .empty { min-height: 80px; border: 1px dashed var(--border); border-radius: 9px; }
-.task-card { margin-bottom: 9px; padding: 7px 8px 7px 10px; border-radius: 10px; }
-.task-card:last-child { margin-bottom: 0; }
+.board-cards { display: grid; grid-template-columns: repeat(var(--group-columns), minmax(0, 1fr)); gap: 6px; }
+/* 扩大卡片的内边距，让标签、名称和完成操作更舒展。 */
+.task-card { display: flex; flex-direction: column; min-width: 0; padding: 8px 9px; border-radius: 8px; }
 .task-card:focus-within { border-color: var(--accent); }
-.task-card-top, .task-card footer { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
-.task-card-top { align-items: start; }
-.task-title { display: block; min-width: 0; padding: 5px 0 4px; border: 0; color: var(--ink); background: none; font-weight: 700; text-align: left; overflow-wrap: anywhere; }
+.task-card-top, .task-card footer { display: flex; align-items: center; gap: 5px; }
+.task-card-top { align-items: baseline; }
+.task-title { display: block; flex: 1; min-width: 0; padding: 0; border: 0; color: var(--ink); background: none; font-size: 13px; font-weight: 650; text-align: left; overflow-wrap: anywhere; }
 .task-title:hover:not(:disabled) { color: var(--accent); }
 .task-card p { color: var(--muted); font-size: 12px; margin-top: 3px; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.task-card footer { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--border); }
-.task-card-meta { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; }
-.task-card-meta .text-button { min-height: 25px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.task-card-meta .text-button:hover:not(:disabled) { color: var(--accent-dark); }
-.task-card .tag-chip { overflow-wrap: anywhere; }
-.task-card .icon-button { flex: none; min-width: 27px; min-height: 27px; }
+/* 同排卡片等高，页脚吸收上方余量，让完成按钮始终对齐右下角。 */
+.task-card footer { margin-top: auto; padding-top: 5px; justify-content: space-between; flex-wrap: wrap; }
+.task-card .task-time { min-height: 23px; min-width: 0; padding: 2px 0; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: normal; text-align: left; }
+.task-card .task-time svg { flex: none; }
+.task-card .task-time:hover:not(:disabled) { color: var(--accent-dark); }
+.task-card .tag-chip { flex: 0 1 auto; min-width: 0; max-width: 48%; padding: 1px 4px; gap: 3px; }
+.task-card .tag-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-card .task-done { flex: none; align-self: flex-end; margin-inline-start: auto; padding: 2px 7px; color: #597d6b; background: #edf6f0; border: 1px solid #d5e9dc; border-radius: 6px; font-size: 11px; font-weight: 650; transition: background 120ms, color 120ms; }
+.task-card .task-done:hover:not(:disabled) { color: #286b46; background: #dcefe3; }
 
 /* 确认窗以浅紫呈现当前区间，固定补标和未分配提醒各有颜色。 */
 .confirmation-shell { display: flex; flex-direction: column; height: 100dvh; width: min(100%, 800px); margin: auto; padding: 0 23px; }
@@ -330,7 +335,7 @@
 }
 
 @media (max-width: 580px) {
-  .today-dashboard, .board { grid-template-columns: minmax(0, 1fr); }
+  .today-dashboard { grid-template-columns: minmax(0, 1fr); }
   .timer-panel { padding-inline: 11px; }
   .timer-mark { width: 27px; height: 27px; }
   .confirmation-shell { padding-inline: 11px; }

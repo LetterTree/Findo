@@ -1,11 +1,24 @@
 // 任务看板、任务编辑和标签管理。保存通过宿主命令，列表按任务状态分栏。
-import { useState } from 'react';
-import { Archive, ArrowUpRight, Check, Clock3, Plus, Search, Tag as TagIcon } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Archive, Clock3, Plus, Search, Tag as TagIcon } from 'lucide-react';
 import { call } from '../application/client';
 import { duration, Empty, InlineError, Modal, PageHeading, taskStatusLabels, useAction, useResource } from './shared';
 import type { Tag, Task, TaskStatus } from './types';
 
 const columns: TaskStatus[] = ['not_started', 'in_progress', 'completed'];
+
+/** 优先把剩余列宽分给每列任务最多的状态，减少看板的整体高度。 */
+function boardColumnSpans(counts: number[], slots: number) {
+  const spans = counts.map(() => 1);
+  if (slots < counts.length) return spans;
+  for (let remaining = slots - spans.length; remaining > 0; remaining--) {
+    const target = counts.reduce((best, count, index) =>
+      count / spans[index] > counts[best] / spans[best] ? index : best, 0);
+    if (counts[target] <= spans[target]) break;
+    spans[target]++;
+  }
+  return spans;
+}
 
 /** 按状态呈现任务，并提供快速编辑和历史耗时入口。 */
 export function Tasks({ onTimeline }: { onTimeline: (id: string) => void }) {
@@ -15,10 +28,28 @@ export function Tasks({ onTimeline }: { onTimeline: (id: string) => void }) {
   const [archived, showArchived] = useState(false);
   const [editor, setEditor] = useState<Task | 'new' | null>(null);
   const [showTags, setShowTags] = useState(false);
+  const boardRef = useRef<HTMLDivElement>(null);
+  const [slots, setSlots] = useState(3);
+  // 每列预留约 200 像素，最小主窗可容纳四列，任务变化时重新分配列宽。
+  useLayoutEffect(() => {
+    const board = boardRef.current;
+    if (!board) return;
+    function measure() {
+      setSlots(Math.max(1, Math.min(6, Math.floor((board!.clientWidth + 8) / 200))));
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(board);
+    return () => observer.disconnect();
+  }, []);
   const action = useAction();
   const tags = data.value?.[1] ?? [];
   const tasks = (data.value?.[0] ?? []).filter((task) => (!tagId || task.tagId === tagId) && task.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const visibleColumns: TaskStatus[] = archived ? ['archived'] : columns;
+  const groups = visibleColumns.map((status) => ({ status, rows: tasks.filter((task) => task.status === status) }));
+  const stacked = slots < groups.length;
+  const spans = boardColumnSpans(groups.map(({ rows }) => rows.length), slots);
+  const boardColumns = stacked ? 1 : spans.reduce((sum, span) => sum + span, 0);
   /** 保存任务状态并重读受影响的列表。 */
   function setStatus(task: Task, status: TaskStatus) {
     void action.run(async () => { await call('task_set_status', { id: task.id, status }); data.refresh(); });
@@ -30,22 +61,22 @@ export function Tasks({ onTimeline }: { onTimeline: (id: string) => void }) {
       <button className={`button${archived ? ' selected' : ''}`} aria-pressed={archived} onClick={() => showArchived(!archived)}><Archive size={16} />已归档</button>
     </div>
     <InlineError text={data.error || action.error} />
-    <div className="board" style={{ '--column-count': visibleColumns.length } as React.CSSProperties}>
-      {visibleColumns.map((status) => {
-        const rows = tasks.filter((task) => task.status === status);
-        return <section key={status} className="board-column" data-status={status}><header><span className={`status-dot ${status}`} aria-hidden="true" /><h2>{taskStatusLabels[status]}</h2><small>{rows.length}</small></header>
+    <div ref={boardRef} className="board" style={{ '--column-count': boardColumns } as React.CSSProperties}>
+      {groups.map(({ status, rows }, index) => {
+        const span = spans[index];
+        return <section key={status} className="board-column" data-status={status} style={{ '--group-columns': stacked ? 1 : span } as React.CSSProperties}><header><span className={`status-dot ${status}`} aria-hidden="true" /><h2>{taskStatusLabels[status]}</h2><small>{rows.length}</small></header>
           {!rows.length && <Empty>这里还没有任务</Empty>}
-          {rows.map((task) => {
+          <div className="board-cards">{rows.map((task) => {
             const tag = tags.find((row) => row.id === task.tagId);
-            // 卡片先读任务名称，标签与累计用时收进同一行。
+            // 标签和可编辑标题同排，备注留在页脚上方，让操作始终贴底。
             return <article className="task-card" key={task.id} style={{ '--task-color': tag?.color } as React.CSSProperties}>
-              <div className="task-card-top"><button className="task-title" onClick={() => setEditor(task)}>{task.name}</button><button className="icon-button" aria-label={`编辑${task.name}`} title="编辑任务" onClick={() => setEditor(task)}><ArrowUpRight size={17} /></button></div>
-              {task.note && <p>{task.note}</p>}
-              <footer><div className="task-card-meta"><span className="tag-chip"><i className="color-dot" style={{ backgroundColor: tag?.color }} aria-hidden="true" />{tag?.name ?? '未分类'}</span><button className="text-button" title="查看累计用时流水" onClick={() => onTimeline(task.id)}><Clock3 size={14} aria-hidden="true" />{duration(task.totalSeconds)}</button></div>
-                {status !== 'completed' && status !== 'archived' && <button className="icon-button" title="完成任务" aria-label={`完成${task.name}`} disabled={action.busy} onClick={() => setStatus(task, 'completed')}><Check size={17} /></button>}
+              <div className="task-card-top"><span className="tag-chip" title={tag?.name ?? '未分类'}><i className="color-dot" style={{ backgroundColor: tag?.color }} aria-hidden="true" /><span>{tag?.name ?? '未分类'}</span></span><button className="task-title" title="编辑任务" onClick={() => setEditor(task)}>{task.name}</button></div>
+              {task.note && <p title={task.note}>{task.note}</p>}
+              <footer><button className="text-button task-time" title="查看累计用时流水" onClick={() => onTimeline(task.id)}><Clock3 size={12} aria-hidden="true" />{duration(task.totalSeconds)}</button>
+                {status !== 'completed' && status !== 'archived' && <button className="task-done" title="完成任务" aria-label={`完成${task.name}`} disabled={action.busy} onClick={() => setStatus(task, 'completed')}>Done</button>}
               </footer>
             </article>;
-          })}
+          })}</div>
         </section>;
       })}
     </div>

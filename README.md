@@ -27,6 +27,10 @@ Findo 把 **Find** 和 **Do** 叠在一个 `d` 上，呼应「看看时间花在
 
 ![今日概览的待办预览浮窗按状态显示完整任务列表](doc/screenshots/1204_today_task_preview.png)
 
+### 任务看板
+
+![任务看板根据任务数量与窗口宽度自动分配列数](doc/screenshots/1204_task_board.png)
+
 ### 工作确认
 
 ![工作确认窗中选了两个任务和休息，可拖动分隔条改变时长](doc/screenshots/1203_confirmation.png)
@@ -70,6 +74,7 @@ npm run tauri dev
 - 在 `src-tauri` 中运行 `cargo test --locked --no-default-features`，验证计时、存储、流水和统计。
 - [Windows 固定开机启动](doc/1203_Windows_固定开机启动.md)
 - [Findo 文件协议](doc/1204_Findo_文件协议.md)
+- [0.2.0 发布说明](doc/1204_Findo_0.2.0_发布说明.md)
 - [0.1.9 发布说明](doc/1204_Findo_0.1.9_发布说明.md)
 - [0.1.8 发布说明](doc/1204_Findo_0.1.8_发布说明.md)
 - [0.1.7 发布说明](doc/1203_Findo_0.1.7_发布说明.md)

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ArrowUpRight, ChartNoAxesColumnIncreasing, Clock3, LayoutDashboard, ListTodo, Minus, Settings as SettingsIcon, Square, SquaresExclude, TimerReset, X } from 'lucide-react';
+import { ChartNoAxesColumnIncreasing, Clock3, LayoutDashboard, ListTodo, Minus, Settings as SettingsIcon, Square, SquaresExclude, TimerReset, X } from 'lucide-react';
 import { call, isConfirmationWindow, onQuickBackfill } from '../application/client';
 import { Confirmation } from './Confirmation';
 import { Reports } from './Reports';
@@ -138,6 +138,5 @@ function HeaderTimer({ timer, sampledAt, onOpen }: { timer?: Timer; sampledAt?: 
   return <button type="button" className="header-timer" aria-label="查看当前计时" title="查看当前计时" onClick={onOpen}>
     <TimerReset size={16} aria-hidden="true" />
     <b>{active ? digital(now - (timer.startedAt ?? now)) : timer?.status === 'paused' ? '已暂停' : '未开始'}</b>
-    <ArrowUpRight size={12} aria-hidden="true" />
   </button>;
 }
